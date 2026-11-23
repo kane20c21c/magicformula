@@ -1,6 +1,6 @@
 {
  "status": "current",
- "role": "지수 보조 — KOSPI200 2000~2014, KRX 지수·업종지수 (fetch_indices.py · fetch_sector_indices.py), 단기금리 Rf (fetch_rates.py)",
+ "role": "지수 보조 — KOSPI200 2000~2014, KRX 지수·업종지수·ETF 가격 252650·229200·251340 (fetch_indices.py · fetch_sector_indices.py), 단기금리 Rf (fetch_rates.py)",
  "sources": "pykrx · KRX · 한국은행 ECOS",
  "files": {
   "ecos_rates.parquet": {
@@ -32,8 +32,8 @@
    "n_dates": 3709
   },
   "krx_indices.parquet": {
-   "rows": 69538,
-   "mb": 3.0,
+   "rows": 74792,
+   "mb": 3.2,
    "columns": [
     "date",
     "open",
@@ -47,8 +47,8 @@
     "code"
    ],
    "start": "2015-01-02",
-   "end": "2026-11-18",
-   "n_dates": 2915
+   "end": "2026-11-20",
+   "n_dates": 2917
   },
   "krx_sector_indices.parquet": {
    "rows": 249597,
@@ -82,5 +82,5 @@
    ]
   }
  },
- "manifest_updated": "2026-11-18 19:19"
+ "manifest_updated": "2026-11-23 22:14"
 }
