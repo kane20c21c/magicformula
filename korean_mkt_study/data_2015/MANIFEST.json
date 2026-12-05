@@ -9,6 +9,11 @@
    "at": "2026-11-15 13:19",
    "by": "kms_store.py",
    "what": "managed: is_managed = 코스닥 KRX 소속부(월 마지막 거래일) 142개월 7,206행 · 코스피 managed_known=False"
+  },
+  {
+   "at": "2026-12-05 10:37",
+   "by": "kms_store.py",
+   "what": "extend-prices 2026-10-29→2026-12-04: KRX 원주가+기준가 수정계수, 새 행 61,278, 신규상장 17, 과거 수정 19종목"
   }
  ],
  "status": "current",
