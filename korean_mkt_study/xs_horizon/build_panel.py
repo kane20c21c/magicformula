@@ -24,6 +24,8 @@
         한 묶음 (나중 스냅샷을 당겨 쓰면 미래 정보라서).
 - 거래 가능 (그날 행 제외): 정지일 · 최근 20거래일 안에 |일간 수익| > 30.5% (가격제한 밖 = 정리매매·미수정 사건).
 - 가격 = '마지막으로 실제 거래된 종가' (정지일 종가 칸에 찍힌 값은 쓰지 않는다 — 2026-06 기가레인 정지 중 ×10 사례).
+- T3k (3단계, 문서에선 T3'): R − β_K200 × R_K200(h, 시가→시가), β_K200 = 60일 코스피200 일수익 베타.
+  mcap = 일별 시총 원값 (U300 시총가중 기준용).
 - 펀더멘털: EPS·ROE 에 음수가 없다(적자 = 0 으로 기록) → 적자와 미산출을 못 가른다. per0 = 'PER 미산출' 표시, ep 는 그때 0.
 """
 from __future__ import annotations
@@ -246,10 +248,24 @@ def build(end: str | None = None):
     var = (m_ret * m_ret).rolling(60, min_periods=40).mean() - mr * mr
     beta = cov.div(var, axis=0).clip(-1, 4)
 
+    # ── 코스피200 기준 베타·h일 수익 (T3k 타깃, 3단계 2026-12-05) ──────────────
+    kd = K.load("kospi200_daily").reset_index()
+    kd["Date"] = pd.to_datetime(kd["Date"])
+    kd = kd.set_index("Date").reindex(dates)
+    k_ret = kd["Close"].pct_change()
+    kr = k_ret.rolling(60, min_periods=40).mean()
+    cov_k = ret1.mul(k_ret, axis=0).rolling(60, min_periods=40).mean() - ret1.rolling(60, min_periods=40).mean().mul(kr, axis=0)
+    var_k = (k_ret * k_ret).rolling(60, min_periods=40).mean() - kr * kr
+    beta_k = cov_k.div(var_k, axis=0).clip(-1, 4)
+    k_open = kd["Open"]
+    RK = {h: k_open.shift(-(1 + h)) / k_open.shift(-1) - 1 for h in HORIZONS}
+
     # ── 쌓기 ──────────────────────────────────────────────────────────────
     log("패널 쌓기")
     P["market"] = take(market)
     P["beta"] = take(beta)
+    P["beta_k"] = take(beta_k)
+    P["mcap"] = take(mcap)
     for h in HORIZONS:
         P[f"R{h}"] = take(R[h])
 
@@ -295,6 +311,8 @@ def build(end: str | None = None):
         P[f"T1_{h}"] = gd.rank(pct=True)
         P[f"T2_{h}"] = (r - sec_mean).groupby(P["date"]).rank(pct=True)
         P[f"T3_{h}"] = (r - P["beta"].fillna(1.0) * rm).groupby(P["date"]).rank(pct=True)
+        rk = RK[h].reindex(P["date"]).to_numpy()
+        P[f"T3k_{h}"] = (r - P["beta_k"].fillna(1.0) * rk).groupby(P["date"]).rank(pct=True)
 
     # ── 점검 (원값 단계) ──────────────────────────────────────────────────
     log("점검")
@@ -338,8 +356,8 @@ def build(end: str | None = None):
     checks += ["## 피쳐 결측률 (U300 행 기준, 상위 15)", "| 피쳐 | 결측 |", "|---|---:|"] + \
               [f"| {k} | {v:.1%} |" for k, v in na.head(15).items()] + [""]
 
-    keep = ["date", "ticker", "market", "sector", "beta"] + allf + [f"R{h}" for h in HORIZONS] + \
-           [f"T{j}_{h}" for h in HORIZONS for j in (1, 2, 3)]
+    keep = ["date", "ticker", "market", "sector", "beta", "beta_k", "mcap"] + allf + [f"R{h}" for h in HORIZONS] + \
+           [f"T{j}_{h}" for h in HORIZONS for j in (1, 2, 3)] + [f"T3k_{h}" for h in HORIZONS]
     P = P[keep].copy()
     for c in P.columns:
         if P[c].dtype == "float64":
@@ -353,8 +371,12 @@ def build(end: str | None = None):
     ratio = adv / (adv + dec)
     a20 = ratio.rolling(20).mean()
     mkt20 = (1 + m_ret).rolling(20).apply(np.prod, raw=True) - 1
+    u60 = (1 + m_ret).rolling(60, min_periods=50).apply(np.prod, raw=True) - 1
+    k60 = (1 + k_ret).rolling(60, min_periods=50).apply(np.prod, raw=True) - 1
     reg = pd.DataFrame({"adv_ratio": ratio, "adv20": a20, "breadth_up": (a20 > a20.rolling(250, min_periods=120).median()),
-                        "u300_r20": mkt20, "mkt_up": mkt20 > 0})
+                        "u300_r20": mkt20, "mkt_up": mkt20 > 0,
+                        "u300_r60": u60, "k200_r60": k60, "small_lead": (u60 - k60) > 0})
+    # small_lead: 지난 60거래일 U300 동일가중이 코스피200 보다 많이 올랐다 = '중소형 우위' (그날 장 마감까지의 정보)
     reg.index.name = "date"
     reg.reset_index().to_parquet(OUT / "regime.parquet", index=False)
 

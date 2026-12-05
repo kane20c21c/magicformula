@@ -31,8 +31,10 @@ from sklearn.linear_model import Ridge
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 DEV_END = pd.Timestamp("2023-12-31")
+FOLD_FIRST = {4: "2019-01-01", 3: "2018-01-01"}      # 학습 3년판은 2018H1 부터 검증 (3단계 — 중소형 우위 2018 포함)
 FOLD_STARTS = pd.date_range("2019-01-01", "2023-07-01", freq="6MS")
 TRAIN_YEARS = 4
+TARGETS_ALL = ("T1", "T2", "T3", "T3k")
 TOP_N = 20
 COSTS = (0.0023, 0.0043)
 LGB_PARAMS = dict(objective="regression", learning_rate=0.03, num_leaves=31, min_child_samples=500,
@@ -64,7 +66,7 @@ def run_h(P: pd.DataFrame, h: int, feats: list[str], targets: list[str]) -> pd.D
         tr_end = dates[first - (h + 2)]
         tr_start = np.datetime64(fs - pd.DateOffset(years=TRAIN_YEARS))
         V = P[P["date"].isin(dates[vi])]
-        out = V[["date", "ticker", f"R{h}", f"T1_{h}"] + [f"T{j}_{h}" for j in (2, 3)]].copy()
+        out = V[["date", "ticker", f"R{h}"] + [f"{t}_{h}" for t in TARGETS_ALL]].copy()
         for k, s in baselines(V, h).items():
             out[k] = s.values
         Tr = P[(P["date"] >= tr_start) & (P["date"] <= tr_end)]
@@ -109,7 +111,7 @@ def evaluate(Pr: pd.DataFrame, h: int, models: list[str]) -> pd.DataFrame:
     nonover = set(udates[::h])
     for mdl in models:
         ic = daily_corr(Pr, mdl, f"T1_{h}")
-        own_t = mdl.split("_")[-1] if mdl.split("_")[-1] in ("T1", "T2", "T3") else None
+        own_t = mdl.split("_")[-1] if mdl.split("_")[-1] in TARGETS_ALL else None
         ic_own = daily_corr(Pr, mdl, f"{own_t}_{h}") if own_t and own_t != "T1" else ic
         g = Pr.groupby("date")
         bench = g[R].mean()
@@ -160,19 +162,25 @@ def fmt_table(E: pd.DataFrame) -> list[str]:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--h", nargs="+", type=int, default=[5, 10])
-    ap.add_argument("--targets", nargs="+", default=["T1", "T2", "T3"])
+    ap.add_argument("--targets", nargs="+", default=list(TARGETS_ALL))
+    ap.add_argument("--train-years", type=int, default=4, choices=[3, 4])
+    ap.add_argument("--drop-groups", nargs="*", default=[], help="가지치기: 이 피쳐 묶음을 빼고 학습 (price flow fund sector)")
     a = ap.parse_args()
+    global FOLD_STARTS, TRAIN_YEARS
+    TRAIN_YEARS = a.train_years
+    FOLD_STARTS = pd.date_range(FOLD_FIRST[a.train_years], "2023-07-01", freq="6MS")
+    tag = f"y{a.train_years}" + ("" if not a.drop_groups else "_no_" + "_".join(sorted(a.drop_groups)))
     P = pd.read_parquet(OUT / "panel.parquet")
     P = P[P["date"] <= DEV_END + pd.Timedelta(days=40)]      # 학습 라벨이 2023 말을 넘지 않게 아래에서 자름
     fj = json.load(open(OUT / "features.json"))
-    rep = ["# xs_horizon 2단계 — 기준선 Walk-Forward (개발 구간 2019~2023 검증)",
+    rep = [f"# xs_horizon Walk-Forward [{tag}] (개발 구간 {FOLD_STARTS[0].year}~2023 검증)",
            f"생성 {time.strftime('%Y-%m-%d %H:%M')} · 폴드 6개월 × {len(FOLD_STARTS)} · 학습 {TRAIN_YEARS}년 롤링 · 상위 {TOP_N} 동일가중", ""]
     for h in a.h:
-        feats = [f for g in fj[str(h)].values() for f in g]
+        feats = [f for k_, g in fj[str(h)].items() if k_ not in a.drop_groups for f in g]
         Ph = P[P["date"] <= DEV_END]
         log(f"h={h} 피쳐 {len(feats)}개")
         Pr = run_h(Ph, h, feats, a.targets)
-        Pr.to_parquet(OUT / f"wf_preds_{h}.parquet", index=False)
+        Pr.to_parquet(OUT / f"wf_preds_{h}_{tag}.parquet", index=False)
         models = ["B_reversal", "B_momentum", "B_lowvol"] + [f"{m}_{t}" for m in ("Ridge", "LGB") for t in a.targets]
         E = evaluate(Pr, h, models)
         rep += [f"## {h}일 모델 (피쳐 {len(feats)}개)", ""] + fmt_table(E) + [""]
@@ -184,7 +192,7 @@ def main():
         rep += [""]
     rep += ["메모: 비용은 코호트마다 왕복 전액 (매일 1/h 트랜치 = 회전 252/h 회/년). 버퍼·MDD 는 3단계.",
             "t 값은 h 거래일마다 겹치지 않는 코호트만으로 계산."]
-    (OUT / "wf_report.md").write_text("\n".join(rep), encoding="utf-8")
+    (OUT / f"wf_report_{tag}.md").write_text("\n".join(rep), encoding="utf-8")
     print("\n".join(rep))
 
 
