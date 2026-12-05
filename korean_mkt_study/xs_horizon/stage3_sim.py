@@ -74,7 +74,7 @@ def sim_B(Pr, oo, model, rt, rng):
                     break
                 cash -= amt
                 pos[t] = amt * (1 - rt)
-                bought += amt
+                bought += amt / total          # 그때 포트 평가액 대비 (2026-12-05 수정: 종전엔 처음 자본 대비라 회전율이 부풀었다)
         before = cash + sum(pos.values())
         for t in pos:
             pos[t] *= 1 + A[i, col[t]]
