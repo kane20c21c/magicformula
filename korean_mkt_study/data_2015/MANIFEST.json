@@ -14,6 +14,31 @@
    "at": "2026-12-05 10:37",
    "by": "kms_store.py",
    "what": "extend-prices 2026-10-29→2026-12-04: KRX 원주가+기준가 수정계수, 새 행 61,278, 신규상장 17, 과거 수정 19종목"
+  },
+  {
+   "at": "2026-12-05 10:54",
+   "by": "kms_store.py",
+   "what": "indices → 2026-12-04 (pykrx 지수, 전 구간 재계산)"
+  },
+  {
+   "at": "2026-12-05 10:54",
+   "by": "kms_store.py",
+   "what": "monthly meta: 2026-10, 2026-11, 2026-12 (pykrx 월 마지막 거래일 · is_managed=코스닥 KRX 소속부)"
+  },
+  {
+   "at": "2026-12-05 10:54",
+   "by": "kms_store.py",
+   "what": "monthly foreign: 2026-10, 2026-11, 2026-12 (pykrx 월 마지막 거래일)"
+  },
+  {
+   "at": "2026-12-05 10:54",
+   "by": "kms_store.py",
+   "what": "monthly fundamentals: 2026-10, 2026-11, 2026-12 (pykrx 월 마지막 거래일)"
+  },
+  {
+   "at": "2026-12-05 10:55",
+   "by": "kms_store.py",
+   "what": "flow 2026-10-29→2026-12-04: pykrx 원 단위, 58,576행"
   }
  ],
  "status": "current",
@@ -21,15 +46,15 @@
  "sources": "KRX Open API(가격·시총·소속부) · pykrx(외인·펀더멘털·수급) · 한국투자(수급 대비책)",
  "files": {
   "benchmark.parquet": {
-   "rows": 142,
+   "rows": 144,
    "mb": 0.0,
    "columns": [
     "BENCH_KOSPI200",
     "date"
    ],
    "start": "2015-01-31",
-   "end": "2026-10-31",
-   "n_dates": 142
+   "end": "2026-12-31",
+   "n_dates": 144
   },
   "dart_factors.parquet": {
    "rows": 239680,
@@ -73,8 +98,8 @@
    "n_tickers": 85114
   },
   "foreign.parquet": {
-   "rows": 339376,
-   "mb": 5.1,
+   "rows": 344922,
+   "mb": 5.2,
    "columns": [
     "foreign_ratio",
     "exhaustion",
@@ -85,13 +110,13 @@
     "ticker"
    ],
    "start": "2015-01-31",
-   "end": "2026-10-31",
-   "n_dates": 142,
-   "n_tickers": 3316
+   "end": "2026-12-31",
+   "n_dates": 144,
+   "n_tickers": 3333
   },
   "fundamentals.parquet": {
-   "rows": 332944,
-   "mb": 3.5,
+   "rows": 338396,
+   "mb": 3.6,
    "columns": [
     "BPS",
     "PER",
@@ -104,12 +129,12 @@
     "ticker"
    ],
    "start": "2015-01-31",
-   "end": "2026-10-31",
-   "n_dates": 142,
-   "n_tickers": 3222
+   "end": "2026-12-31",
+   "n_dates": 144,
+   "n_tickers": 3239
   },
   "index_kospi.parquet": {
-   "rows": 142,
+   "rows": 144,
    "mb": 0.0,
    "columns": [
     "KOSPI_close",
@@ -117,12 +142,12 @@
     "date"
    ],
    "start": "2015-01-31",
-   "end": "2026-10-31",
-   "n_dates": 142
+   "end": "2026-12-31",
+   "n_dates": 144
   },
   "investor_flow.parquet": {
-   "rows": 5663515,
-   "mb": 133.1,
+   "rows": 5722091,
+   "mb": 134.3,
    "columns": [
     "개인",
     "기관",
@@ -132,12 +157,12 @@
     "ticker"
    ],
    "start": "2015-01-02",
-   "end": "2026-10-29",
-   "n_dates": 2901,
-   "n_tickers": 2628
+   "end": "2026-12-04",
+   "n_dates": 2927,
+   "n_tickers": 2645
   },
   "kospi200_daily.parquet": {
-   "rows": 2901,
+   "rows": 2927,
    "mb": 0.2,
    "columns": [
     "Close",
@@ -153,12 +178,12 @@
     "Date"
    ],
    "start": "2015-01-02",
-   "end": "2026-10-29",
-   "n_dates": 2901
+   "end": "2026-12-04",
+   "n_dates": 2927
   },
   "meta.parquet": {
-   "rows": 339376,
-   "mb": 7.9,
+   "rows": 344922,
+   "mb": 8.1,
    "columns": [
     "mktcap",
     "value",
@@ -177,13 +202,13 @@
     "ticker"
    ],
    "start": "2015-01-31",
-   "end": "2026-10-31",
-   "n_dates": 142,
-   "n_tickers": 3316
+   "end": "2026-12-31",
+   "n_dates": 144,
+   "n_tickers": 3333
   },
   "prices.parquet": {
-   "rows": 6015292,
-   "mb": 93.9,
+   "rows": 6076570,
+   "mb": 95.0,
    "columns": [
     "open",
     "high",
@@ -194,9 +219,9 @@
     "ticker"
    ],
    "start": "2015-01-02",
-   "end": "2026-10-29",
-   "n_dates": 2901,
-   "n_tickers": 2679
+   "end": "2026-12-04",
+   "n_dates": 2927,
+   "n_tickers": 2696
   },
   "universe_snapshots.parquet": {
    "rows": 137,
@@ -2821,5 +2846,5 @@
    "n_dates": 137
   }
  },
- "manifest_updated": "2026-11-15 13:21"
+ "manifest_updated": "2026-12-05 10:55"
 }
