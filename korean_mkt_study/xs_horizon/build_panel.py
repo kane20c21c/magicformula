@@ -88,6 +88,70 @@ def monthly_to_daily(df: pd.DataFrame, col: str, dates: pd.DatetimeIndex, ticker
     return out.reindex(columns=tickers)
 
 
+# ── 5단계 ④ 시점 그대로 와이드버스·유니버스 (케인 2026-12-06 "원칙대로 재구성") ───────────────
+WB_MCAP, WB_VAL = 1e12, 50e8          # 와이드버스 연 1회: 전년 말 시총 ≥ 1조 & 전년 일평균 거래대금 ≥ 50억 (2026-11 편입 규칙)
+U7_AMT, U7_OUT = 50e8, 2              # 유니버스 U7: 20일 평균 거래대금 ≥ 50억, 점검일 2회 연속 미달 편출 (LLV ticker_groups)
+
+
+def expiry_checks(dates):
+    """매월 옵션 만기(둘째 목요일)가 든 주의 마지막 거래일 (LLV ticker_groups.check_dates 와 같은 규칙)."""
+    import datetime as _dt
+    out = []
+    for per in pd.period_range(dates.min(), dates.max(), freq="M"):
+        first = _dt.date(per.year, per.month, 1)
+        thu = first + _dt.timedelta(days=(3 - first.weekday()) % 7 + 7)
+        mon, fri = pd.Timestamp(thu - _dt.timedelta(days=3)), pd.Timestamp(thu + _dt.timedelta(days=1))
+        wk = dates[(dates >= mon) & (dates <= fri)]
+        if len(wk):
+            out.append(wk[-1])
+    return out
+
+
+def pit_universe(dates, tickers, VAL, val20, listed, meta):
+    """일별 멤버 행렬 (와이드버스 누적 ∩ U7 상태 ∩ 우선주·스팩·관리 아님) + 점검표 정보.
+    와이드버스: Y 년 첫 거래일부터 = (Y−1 년 12월 말 시총 ≥ 1조 & Y−1 년 일평균 거래대금 ≥ 50억) 을 누적 (편출 없음, 상장 구간만).
+      2015 년은 앞 자료가 없어 2015-01 월말 시총 · 1월 일평균으로 대신한다 (학습 구간에만 쓰임).
+    U7: 점검일마다 20일 평균(15일↑) ≥ 50억이면 미달 횟수 0, 아니면 +1, 값 없으면 그대로. 미달 2회 미만 = 멤버.
+      점검 다음 거래일부터 적용, 첫 점검 전은 멤버 (LLV membership_mask 와 같음)."""
+    years = sorted(set(dates.year))
+    W, wb_rows = set(), {}
+    mm = meta.copy(); mm["date"] = pd.to_datetime(mm["date"])
+    for y in years:
+        if y == years[0]:
+            g = mm[(mm["date"].dt.year == y) & (mm["date"].dt.month == 1)].set_index("ticker")
+            v = VAL.loc[str(y) + "-01"].mean()
+        else:
+            g = mm[(mm["date"].dt.year == y - 1) & (mm["date"].dt.month == 12)].set_index("ticker")
+            v = VAL.loc[str(y - 1)].mean()
+        cap = g["mktcap"].reindex(tickers)
+        new = set(tickers[((cap >= WB_MCAP) & (v.reindex(tickers) >= WB_VAL)).to_numpy()])
+        wb_rows[y] = (len(new - W), len(W | new))
+        W |= new
+        wb_rows[y] = wb_rows[y] + (frozenset(W),)
+    checks = expiry_checks(dates)
+    below = pd.Series(0, index=tickers); state = pd.Series(True, index=tickers)
+    S = {}
+    for c in checks:
+        x = val20.loc[c]
+        below = below.where(x.isna(), np.where(x >= U7_AMT, 0, below + 1))
+        state = below < U7_OUT
+        S[c] = state.copy()
+    S = pd.DataFrame(S).T.reindex(columns=tickers)
+    k = np.searchsorted(S.index.values, dates.values, side="left") - 1
+    U = np.ones((len(dates), len(tickers)), dtype=bool)
+    U[k >= 0] = S.to_numpy(dtype=bool)[k[k >= 0]]
+    WBm = np.zeros_like(U)
+    for y, (_, _, ws) in wb_rows.items():
+        cols = tickers.isin(list(ws)); WBm[np.ix_(dates.year == y, cols)] = True
+    mm["ym"] = mm["date"].dt.to_period("M")
+    badm = mm.assign(bad=mm["is_pref"].astype(bool) | mm["is_spac"].astype(bool) | mm["is_managed"].astype(bool)) \
+        .pivot_table(index="ym", columns="ticker", values="bad", aggfunc="last")
+    badm = badm.reindex(pd.period_range(badm.index.min(), dates[-1].to_period("M"), freq="M")).ffill()
+    bad = badm.reindex(dates.to_period("M") - 1).reindex(columns=tickers).fillna(False).astype(bool).to_numpy()
+    M = pd.DataFrame(WBm & U & ~bad, index=dates, columns=tickers) & listed
+    return M, {y: (a, b) for y, (a, b, _) in wb_rows.items()}, S, checks
+
+
 def build(end: str | None = None):
     OUT.mkdir(parents=True, exist_ok=True)
     checks: list[str] = ["# xs_horizon 1단계 점검표", f"생성 {time.strftime('%Y-%m-%d %H:%M')}", ""]
@@ -147,6 +211,13 @@ def build(end: str | None = None):
         rows = ym_t == m
         if rows.any() and s:
             M.loc[rows, list(s)] = True
+    if UNIV == "uni_pit":
+        M, wb_info, U7S, ckd = pit_universe(dates, tickers, VAL, val20, listed, meta)
+        members = {m: set(M.columns[M.loc[ym_t == m].iloc[0].to_numpy()]) for m in sorted(set(ym_t)) if (ym_t == m).any()}
+        checks += ["## 시점 그대로 와이드버스 (연 1회 누적)", "| 연도 | 새로 편입 | 누적 |", "|---|---:|---:|"] + \
+                  [f"| {y} | {a} | {b} |" for y, (a, b) in wb_info.items()] + [""]
+        ckd_df = pd.DataFrame({"date": ckd}); ckd_df.to_csv(OUT / "u7_checks.csv", index=False)
+        U7S.to_parquet(OUT / "u7_status.parquet")
     M_univ = M.copy()
     M = M & tradable
     sizes = M.sum(axis=1)
@@ -394,8 +465,8 @@ def build(end: str | None = None):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--end", help="이 날짜까지만 (YYYY-MM-DD)")
-    ap.add_argument("--univ", default="u300", choices=["u300", "m3f30"],
-                    help="모집단: u300 (기본) · m3f30 = 월말 시총 3조↑ & 외인 30%%↑ → out/m3f30/ (5단계 ③)")
+    ap.add_argument("--univ", default="u300", choices=["u300", "m3f30", "uni_pit"],
+                    help="모집단: u300 (기본) · m3f30 = 월말 시총 3조↑ & 외인 30%%↑ (5단계 ③) · uni_pit = 시점 그대로 와이드버스∩U7 유니버스 (5단계 ④) → out/<이름>/")
     a = ap.parse_args()
     UNIV = a.univ
     if UNIV != "u300":
