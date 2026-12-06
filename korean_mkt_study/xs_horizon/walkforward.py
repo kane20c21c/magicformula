@@ -173,8 +173,11 @@ def main():
     ap.add_argument("--fold-months", type=int, default=6)
     ap.add_argument("--eval-end", default=None, help="4단계: 평가 끝 (기본 개발 구간 끝 2023-12-31)")
     ap.add_argument("--tag", default=None, help="4단계: 산출 파일 이름표")
+    ap.add_argument("--univ", default="u300", help="5단계 ③: m3f30 → out/m3f30/ 패널을 읽고 거기에 쓴다")
     a = ap.parse_args()
-    global FOLD_STARTS, TRAIN_YEARS, EVAL_END, FOLD_MONTHS
+    global FOLD_STARTS, TRAIN_YEARS, EVAL_END, FOLD_MONTHS, OUT
+    if a.univ != "u300":
+        OUT = HERE / "out" / a.univ
     TRAIN_YEARS = a.train_years
     FOLD_MONTHS = a.fold_months
     if a.folds:

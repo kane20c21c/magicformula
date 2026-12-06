@@ -45,6 +45,7 @@ sys.path.insert(0, str(KMS))
 import kms_data as K  # noqa: E402
 
 OUT = HERE / "out"
+UNIV = "u300"
 N_UNIV = 300
 MIN_AGE = 60
 HORIZONS = (5, 10)
@@ -88,7 +89,7 @@ def monthly_to_daily(df: pd.DataFrame, col: str, dates: pd.DatetimeIndex, ticker
 
 
 def build(end: str | None = None):
-    OUT.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
     checks: list[str] = ["# xs_horizon 1단계 점검표", f"생성 {time.strftime('%Y-%m-%d %H:%M')}", ""]
 
     # ── 가격 ─────────────────────────────────────────────────────────────
@@ -136,7 +137,11 @@ def build(end: str | None = None):
         bad = set(g.index[g["is_pref"].astype(bool) | g["is_spac"].astype(bool) | g["is_managed"].astype(bool)])
         v = val20.loc[d]
         ok = v.notna() & (age.loc[d] >= MIN_AGE) & ~v.index.isin(bad)
-        members[m + 1] = set(v[ok].nlargest(N_UNIV).index)
+        if UNIV == "m3f30":   # 5단계 ③ (케인 2026-12-06): 월말 시총 ≥ 3조원(명목 고정) & 외국인 지분율 ≥ 30%
+            big = set(g.index[(g["mktcap"] >= 3e12) & (g["foreign"] >= 0.30)])
+            members[m + 1] = set(v[ok & v.index.isin(big)].index)
+        else:
+            members[m + 1] = set(v[ok].nlargest(N_UNIV).index)
     M = pd.DataFrame(False, index=dates, columns=tickers)
     for m, s in members.items():
         rows = ym_t == m
@@ -389,4 +394,10 @@ def build(end: str | None = None):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--end", help="이 날짜까지만 (YYYY-MM-DD)")
-    build(ap.parse_args().end)
+    ap.add_argument("--univ", default="u300", choices=["u300", "m3f30"],
+                    help="모집단: u300 (기본) · m3f30 = 월말 시총 3조↑ & 외인 30%%↑ → out/m3f30/ (5단계 ③)")
+    a = ap.parse_args()
+    UNIV = a.univ
+    if UNIV != "u300":
+        OUT = HERE / "out" / UNIV
+    build(a.end)
