@@ -213,10 +213,10 @@ def build(end: str | None = None):
         if rows.any() and s:
             M.loc[rows, list(s)] = True
     M_pit = None
-    if UNIV in ("uni_pit", "uni_wide"):
+    if UNIV in ("uni_pit", "uni_wide", "uni_a"):
         M, wb_info, U7S, ckd, M_all = pit_universe(dates, tickers, VAL, val20, listed, meta)
         M_pit = M & tradable
-        if UNIV == "uni_wide":   # 5단계 ⑤ B (케인 2026-12-06): 넓게 배우고(거래대금 허들 통과 전 종목) 유니버스에서 고른다
+        if UNIV in ("uni_wide", "uni_a"):   # 5단계 ⑤ B (케인 2026-12-06): 넓게 배우고(거래대금 허들 통과 전 종목) 유니버스에서 고른다
             M = M_all
         members = {m: set(M.columns[M.loc[ym_t == m].iloc[0].to_numpy()]) for m in sorted(set(ym_t)) if (ym_t == m).any()}
         checks += ["## 시점 그대로 와이드버스 (연 1회 누적)", "| 연도 | 새로 편입 | 누적 |", "|---|---:|---:|"] + \
@@ -294,6 +294,13 @@ def build(end: str | None = None):
         for n in (5, 10):
             feats[f"{k}days{n}"] = (FL[k] > 0).astype(float).where(FL[k].notna()).rolling(n, min_periods=n).sum()
 
+    if UNIV == "uni_a":   # A 단계 새 피쳐 후보 (케인 2026-12-06) — extra_features.py
+        import extra_features as XF
+        log("새 피쳐")
+        Hc, Lc = H.where(~halt & (H > 0)), L.where(~halt & (L > 0))
+        for k, w in XF.compute(O_ok, Hc, Lc, C, V.where(~halt), VAL, FL, log=log).items():
+            feats[k] = w
+
     # ── 월 자료 ───────────────────────────────────────────────────────────
     log("월 자료")
     fo = K.load("foreign").reset_index()
@@ -324,7 +331,7 @@ def build(end: str | None = None):
         R[h] = ex / entry - 1
 
     # ── 베타 (60일, U300 동일가중 일수익 대비) ─────────────────────────────
-    m_ret = ret1.where(M_pit if UNIV == "uni_wide" else M).mean(axis=1)   # uni_wide: 유니버스 동일가중 대비
+    m_ret = ret1.where(M_pit if UNIV in ("uni_wide", "uni_a") else M).mean(axis=1)   # uni_wide: 유니버스 동일가중 대비
     mr = m_ret.rolling(60, min_periods=40).mean()
     cov = ret1.mul(m_ret, axis=0).rolling(60, min_periods=40).mean() - ret1.rolling(60, min_periods=40).mean().mul(mr, axis=0)
     var = (m_ret * m_ret).rolling(60, min_periods=40).mean() - mr * mr
@@ -369,7 +376,7 @@ def build(end: str | None = None):
 
     # 시장 대비 · 업종 상대 (원값으로)
     # uni_wide: 평균은 '그날 유니버스 행'으로 낸다 (운영에서 유니버스 종목만으로 다시 만들 수 있게)
-    Pu = P[P["in_uni"]] if UNIV == "uni_wide" else P
+    Pu = P[P["in_uni"]] if UNIV in ("uni_wide", "uni_a") else P
     for k in (5, 10):
         mk = Pu.groupby(["date", "market"])[f"r{k}"].mean().rename("_m")
         P[f"xmkt{k}"] = P[f"r{k}"] - P[["date", "market"]].merge(mk, left_on=["date", "market"], right_index=True, how="left")["_m"].to_numpy()
@@ -391,7 +398,7 @@ def build(end: str | None = None):
         r = P[f"R{h}"]
         gd = r.groupby(P["date"])
         rm = gd.transform("mean")
-        if UNIV == "uni_wide":   # 시장 = 유니버스 동일가중 (베타 기준과 같게)
+        if UNIV in ("uni_wide", "uni_a"):   # 시장 = 유니버스 동일가중 (베타 기준과 같게)
             rm = P[["date"]].merge(r[P["in_uni"]].groupby(P.loc[P["in_uni"], "date"]).mean().rename("_m"),
                                    left_on="date", right_index=True, how="left")["_m"].set_axis(P.index)
         gs = r.groupby([P["date"], P["sector"]])
@@ -435,8 +442,11 @@ def build(end: str | None = None):
     # ── 백분위 ────────────────────────────────────────────────────────────
     log("백분위")
     allf = sorted({f for d in (F5, F10) for g_ in d.values() for f in g_} | {"div5", "div10"})
+    if UNIV == "uni_a":
+        import extra_features as XF
+        allf = sorted(set(allf) | set(XF.EXTRA)); NO_RANK.update(XF.EXTRA_NO_RANK)
     base = [f for f in allf if f not in ("div5", "div10")]
-    if UNIV == "uni_wide":
+    if UNIV in ("uni_wide", "uni_a"):
         # 그날 유니버스 행의 분포에서 몇 % 위치인가 (유니버스 밖 행도 같은 잣대 — 운영은 유니버스 종목만으로 재현 가능)
         dcode = P["date"].to_numpy(); uni = P["in_uni"].to_numpy()
         order = np.argsort(dcode, kind="stable"); bounds = np.flatnonzero(np.r_[True, dcode[order][1:] != dcode[order][:-1], True])
@@ -473,7 +483,10 @@ def build(end: str | None = None):
         if P[c].dtype == "float64":
             P[c] = P[c].astype("float32")
     P.to_parquet(OUT / "panel.parquet", index=False)
-    json.dump({"5": F5, "10": F10, "no_rank": sorted(NO_RANK)}, open(OUT / "features.json", "w"), ensure_ascii=False, indent=1)
+    fj = {"5": F5, "10": F10, "no_rank": sorted(NO_RANK)}
+    if UNIV == "uni_a":
+        fj["all"] = allf      # A 단계: 길이마다 폴드 안에서 고른다 (후보 = 전부)
+    json.dump(fj, open(OUT / "features.json", "w"), ensure_ascii=False, indent=1)
 
     # ── 나눠 보기 태그 ───────────────────────────────────────────────────
     adv = (ret1 > 0).sum(axis=1)
@@ -499,10 +512,12 @@ def build(end: str | None = None):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--end", help="이 날짜까지만 (YYYY-MM-DD)")
-    ap.add_argument("--univ", default="u300", choices=["u300", "m3f30", "uni_pit", "uni_wide"],
+    ap.add_argument("--univ", default="u300", choices=["u300", "m3f30", "uni_pit", "uni_wide", "uni_a"],
                     help="모집단: u300 (기본) · m3f30 = 월말 시총 3조↑ & 외인 30%%↑ (5단계 ③) · uni_pit = 시점 그대로 와이드버스∩U7 유니버스 (5단계 ④) · uni_wide = 거래대금 허들 통과 전 종목으로 배우고 백분위는 유니버스 분포 기준 (5단계 ⑤ B) → out/<이름>/")
     a = ap.parse_args()
     UNIV = a.univ
+    if UNIV == "uni_a":
+        HORIZONS = (5, 10, 15)    # A 단계: 5·10 기본 + 15 (케인 — 더 길게는 반대)
     if UNIV != "u300":
         OUT = HERE / "out" / UNIV
     build(a.end)
