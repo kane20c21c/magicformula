@@ -149,7 +149,8 @@ def pit_universe(dates, tickers, VAL, val20, listed, meta):
     badm = badm.reindex(pd.period_range(badm.index.min(), dates[-1].to_period("M"), freq="M")).ffill()
     bad = badm.reindex(dates.to_period("M") - 1).reindex(columns=tickers).fillna(False).astype(bool).to_numpy()
     M = pd.DataFrame(WBm & U & ~bad, index=dates, columns=tickers) & listed
-    return M, {y: (a, b) for y, (a, b, _) in wb_rows.items()}, S, checks
+    M_all = pd.DataFrame(U & ~bad, index=dates, columns=tickers) & listed     # uni_wide 학습 모집단: 와이드버스 조건만 뺀 U7 통과 종목
+    return M, {y: (a, b) for y, (a, b, _) in wb_rows.items()}, S, checks, M_all
 
 
 def build(end: str | None = None):
@@ -211,8 +212,12 @@ def build(end: str | None = None):
         rows = ym_t == m
         if rows.any() and s:
             M.loc[rows, list(s)] = True
-    if UNIV == "uni_pit":
-        M, wb_info, U7S, ckd = pit_universe(dates, tickers, VAL, val20, listed, meta)
+    M_pit = None
+    if UNIV in ("uni_pit", "uni_wide"):
+        M, wb_info, U7S, ckd, M_all = pit_universe(dates, tickers, VAL, val20, listed, meta)
+        M_pit = M & tradable
+        if UNIV == "uni_wide":   # 5단계 ⑤ B (케인 2026-12-06): 넓게 배우고(거래대금 허들 통과 전 종목) 유니버스에서 고른다
+            M = M_all
         members = {m: set(M.columns[M.loc[ym_t == m].iloc[0].to_numpy()]) for m in sorted(set(ym_t)) if (ym_t == m).any()}
         checks += ["## 시점 그대로 와이드버스 (연 1회 누적)", "| 연도 | 새로 편입 | 누적 |", "|---|---:|---:|"] + \
                   [f"| {y} | {a} | {b} |" for y, (a, b) in wb_info.items()] + [""]
@@ -233,6 +238,7 @@ def build(end: str | None = None):
     # 패널 행 = U300 (날짜, 종목). 피쳐 행렬은 만들자마자 이 행들만 뽑아 넣는다 (메모리 절약).
     ri, ci = np.nonzero(M.values)
     P = pd.DataFrame({"date": dates[ri], "ticker": tickers[ci]})
+    P["in_uni"] = M_pit.values[ri, ci] if M_pit is not None else True
 
     def take(w):
         return w.reindex(index=dates, columns=tickers).values[ri, ci]
@@ -318,7 +324,7 @@ def build(end: str | None = None):
         R[h] = ex / entry - 1
 
     # ── 베타 (60일, U300 동일가중 일수익 대비) ─────────────────────────────
-    m_ret = ret1.where(M).mean(axis=1)
+    m_ret = ret1.where(M_pit if UNIV == "uni_wide" else M).mean(axis=1)   # uni_wide: 유니버스 동일가중 대비
     mr = m_ret.rolling(60, min_periods=40).mean()
     cov = ret1.mul(m_ret, axis=0).rolling(60, min_periods=40).mean() - ret1.rolling(60, min_periods=40).mean().mul(mr, axis=0)
     var = (m_ret * m_ret).rolling(60, min_periods=40).mean() - mr * mr
@@ -362,17 +368,22 @@ def build(end: str | None = None):
                "  이 묶음 종목이 2025 연말 스냅샷에서 받은 업종: " + ", ".join(f"{k} {v:.0%}" for k, v in lat.items()), ""]
 
     # 시장 대비 · 업종 상대 (원값으로)
+    # uni_wide: 평균은 '그날 유니버스 행'으로 낸다 (운영에서 유니버스 종목만으로 다시 만들 수 있게)
+    Pu = P[P["in_uni"]] if UNIV == "uni_wide" else P
     for k in (5, 10):
-        P[f"xmkt{k}"] = P[f"r{k}"] - P.groupby(["date", "market"])[f"r{k}"].transform("mean")
-    g = P.groupby(["date", "sector"])
-    sec_n = g["ticker"].transform("size")
-    ok = P["sector"].notna() & (sec_n >= MIN_SECTOR_N)
-    for col, newc in (("r5", "sec_r5"), ("r20", "sec_r20")):
-        P[newc] = g[col].transform("mean").where(ok)
-    P["rel_sec5"] = P["r5"] - g["r5"].transform("mean").where(ok)
-    P["rel_sec10"] = P["r10"] - g["r10"].transform("mean").where(ok)
-    P["f5_rel_sec"] = P["f5"] - g["f5"].transform("mean").where(ok)
-    P["f10_rel_sec"] = P["f10"] - g["f10"].transform("mean").where(ok)
+        mk = Pu.groupby(["date", "market"])[f"r{k}"].mean().rename("_m")
+        P[f"xmkt{k}"] = P[f"r{k}"] - P[["date", "market"]].merge(mk, left_on=["date", "market"], right_index=True, how="left")["_m"].to_numpy()
+    gu = Pu.groupby(["date", "sector"])
+    sstat = pd.DataFrame({"n": gu["ticker"].size(), "r5": gu["r5"].mean(), "r10": gu["r10"].mean(), "r20": gu["r20"].mean(),
+                          "f5": gu["f5"].mean(), "f10": gu["f10"].mean()})
+    J = P[["date", "sector"]].merge(sstat, left_on=["date", "sector"], right_index=True, how="left")
+    ok = (P["sector"].notna() & (J["n"].to_numpy() >= MIN_SECTOR_N))
+    P["sec_r5"] = pd.Series(J["r5"].to_numpy(), index=P.index).where(ok)
+    P["sec_r20"] = pd.Series(J["r20"].to_numpy(), index=P.index).where(ok)
+    P["rel_sec5"] = P["r5"] - pd.Series(J["r5"].to_numpy(), index=P.index).where(ok)
+    P["rel_sec10"] = P["r10"] - pd.Series(J["r10"].to_numpy(), index=P.index).where(ok)
+    P["f5_rel_sec"] = P["f5"] - pd.Series(J["f5"].to_numpy(), index=P.index).where(ok)
+    P["f10_rel_sec"] = P["f10"] - pd.Series(J["f10"].to_numpy(), index=P.index).where(ok)
 
     # ── 타깃 ──────────────────────────────────────────────────────────────
     log("타깃")
@@ -380,6 +391,9 @@ def build(end: str | None = None):
         r = P[f"R{h}"]
         gd = r.groupby(P["date"])
         rm = gd.transform("mean")
+        if UNIV == "uni_wide":   # 시장 = 유니버스 동일가중 (베타 기준과 같게)
+            rm = P[["date"]].merge(r[P["in_uni"]].groupby(P.loc[P["in_uni"], "date"]).mean().rename("_m"),
+                                   left_on="date", right_index=True, how="left")["_m"].set_axis(P.index)
         gs = r.groupby([P["date"], P["sector"]])
         sm_ = gs.transform("mean")
         sn = gs.transform("count")
@@ -422,17 +436,37 @@ def build(end: str | None = None):
     log("백분위")
     allf = sorted({f for d in (F5, F10) for g_ in d.values() for f in g_} | {"div5", "div10"})
     base = [f for f in allf if f not in ("div5", "div10")]
-    for f in base:
-        if f not in NO_RANK:
-            P[f] = P.groupby("date")[f].rank(pct=True)
-    P["div5"] = (P["f5"] - P["r5"]).groupby(P["date"]).rank(pct=True)
-    P["div10"] = (P["f10"] - P["r10"]).groupby(P["date"]).rank(pct=True)
+    if UNIV == "uni_wide":
+        # 그날 유니버스 행의 분포에서 몇 % 위치인가 (유니버스 밖 행도 같은 잣대 — 운영은 유니버스 종목만으로 재현 가능)
+        dcode = P["date"].to_numpy(); uni = P["in_uni"].to_numpy()
+        order = np.argsort(dcode, kind="stable"); bounds = np.flatnonzero(np.r_[True, dcode[order][1:] != dcode[order][:-1], True])
+
+        def upct(x):
+            x = np.asarray(x, float); out = np.full(len(x), np.nan)
+            for a_, b_ in zip(bounds[:-1], bounds[1:]):
+                ix = order[a_:b_]; ref = np.sort(x[ix][uni[ix] & ~np.isnan(x[ix])])
+                if len(ref) == 0: continue
+                xx = x[ix]; ok_ = ~np.isnan(xx)
+                lo = np.searchsorted(ref, xx[ok_], "left"); hi = np.searchsorted(ref, xx[ok_], "right")
+                o = np.full(len(ix), np.nan); o[ok_] = (lo + hi) / 2 / len(ref); out[ix] = o
+            return out
+        for f in base:
+            if f not in NO_RANK:
+                P[f] = upct(P[f])
+        P["div5"] = upct(P["f5"] - P["r5"])
+        P["div10"] = upct(P["f10"] - P["r10"])
+    else:
+        for f in base:
+            if f not in NO_RANK:
+                P[f] = P.groupby("date")[f].rank(pct=True)
+        P["div5"] = (P["f5"] - P["r5"]).groupby(P["date"]).rank(pct=True)
+        P["div10"] = (P["f10"] - P["r10"]).groupby(P["date"]).rank(pct=True)
 
     na = P[allf].isna().mean().sort_values(ascending=False)
     checks += ["## 피쳐 결측률 (U300 행 기준, 상위 15)", "| 피쳐 | 결측 |", "|---|---:|"] + \
               [f"| {k} | {v:.1%} |" for k, v in na.head(15).items()] + [""]
 
-    keep = ["date", "ticker", "market", "sector", "beta", "beta_k", "mcap"] + allf + [f"R{h}" for h in HORIZONS] + \
+    keep = ["date", "ticker", "in_uni", "market", "sector", "beta", "beta_k", "mcap"] + allf + [f"R{h}" for h in HORIZONS] + \
            [f"T{j}_{h}" for h in HORIZONS for j in (1, 2, 3)] + [f"T3k_{h}" for h in HORIZONS]
     P = P[keep].copy()
     for c in P.columns:
@@ -465,8 +499,8 @@ def build(end: str | None = None):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--end", help="이 날짜까지만 (YYYY-MM-DD)")
-    ap.add_argument("--univ", default="u300", choices=["u300", "m3f30", "uni_pit"],
-                    help="모집단: u300 (기본) · m3f30 = 월말 시총 3조↑ & 외인 30%%↑ (5단계 ③) · uni_pit = 시점 그대로 와이드버스∩U7 유니버스 (5단계 ④) → out/<이름>/")
+    ap.add_argument("--univ", default="u300", choices=["u300", "m3f30", "uni_pit", "uni_wide"],
+                    help="모집단: u300 (기본) · m3f30 = 월말 시총 3조↑ & 외인 30%%↑ (5단계 ③) · uni_pit = 시점 그대로 와이드버스∩U7 유니버스 (5단계 ④) · uni_wide = 거래대금 허들 통과 전 종목으로 배우고 백분위는 유니버스 분포 기준 (5단계 ⑤ B) → out/<이름>/")
     a = ap.parse_args()
     UNIV = a.univ
     if UNIV != "u300":
