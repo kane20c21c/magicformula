@@ -31,6 +31,8 @@ from sklearn.linear_model import Ridge
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 DEV_END = pd.Timestamp("2023-12-31")
+EVAL_END = DEV_END                 # 4단계: --eval-end 로 확인 구간 끝 (기본 = 개발 구간 끝)
+FOLD_MONTHS = 6                    # 4단계: --fold-months (② (a) 고정 15, (b) 분기 3)
 FOLD_FIRST = {4: "2019-01-01", 3: "2018-01-01"}      # 학습 3년판은 2018H1 부터 검증 (3단계 — 중소형 우위 2018 포함)
 FOLD_STARTS = pd.date_range("2019-01-01", "2023-07-01", freq="6MS")
 TRAIN_YEARS = 4
@@ -57,8 +59,10 @@ def run_h(P: pd.DataFrame, h: int, feats: list[str], targets: list[str]) -> pd.D
     dates = np.array(sorted(P["date"].unique()))
     preds = []
     for fs in FOLD_STARTS:
-        fe = fs + pd.DateOffset(months=6) - pd.Timedelta(days=1)
-        vi = (dates >= np.datetime64(fs)) & (dates <= np.datetime64(min(fe, DEV_END))) & (dates <= dates[-(h + 2)])
+        fe = fs + pd.DateOffset(months=FOLD_MONTHS) - pd.Timedelta(days=1)
+        vi = (dates >= np.datetime64(fs)) & (dates <= np.datetime64(min(fe, EVAL_END)))
+        if EVAL_END == DEV_END:
+            vi &= dates <= dates[-(h + 2)]
         # ↑ 라벨(t+1+h 시가)이 개발 구간 끝을 넘는 날은 평가에서 뺀다 — 확인 구간 가격을 보지 않게
         if not vi.any():
             continue
@@ -165,19 +169,31 @@ def main():
     ap.add_argument("--targets", nargs="+", default=list(TARGETS_ALL))
     ap.add_argument("--train-years", type=int, default=4, choices=[3, 4])
     ap.add_argument("--drop-groups", nargs="*", default=[], help="가지치기: 이 피쳐 묶음을 빼고 학습 (price flow fund sector)")
+    ap.add_argument("--folds", nargs="*", default=None, help="4단계: 검증 폴드 시작일들 (YYYY-MM-DD)")
+    ap.add_argument("--fold-months", type=int, default=6)
+    ap.add_argument("--eval-end", default=None, help="4단계: 평가 끝 (기본 개발 구간 끝 2023-12-31)")
+    ap.add_argument("--tag", default=None, help="4단계: 산출 파일 이름표")
     a = ap.parse_args()
-    global FOLD_STARTS, TRAIN_YEARS
+    global FOLD_STARTS, TRAIN_YEARS, EVAL_END, FOLD_MONTHS
     TRAIN_YEARS = a.train_years
-    FOLD_STARTS = pd.date_range(FOLD_FIRST[a.train_years], "2023-07-01", freq="6MS")
+    FOLD_MONTHS = a.fold_months
+    if a.folds:
+        FOLD_STARTS = pd.DatetimeIndex(pd.to_datetime(a.folds))
+    else:
+        FOLD_STARTS = pd.date_range(FOLD_FIRST[a.train_years], "2023-07-01", freq="6MS")
+    if a.eval_end:
+        EVAL_END = pd.Timestamp(a.eval_end)
     tag = f"y{a.train_years}" + ("" if not a.drop_groups else "_no_" + "_".join(sorted(a.drop_groups)))
+    if a.tag:
+        tag = f"{a.tag}_y{a.train_years}"
     P = pd.read_parquet(OUT / "panel.parquet")
-    P = P[P["date"] <= DEV_END + pd.Timedelta(days=40)]      # 학습 라벨이 2023 말을 넘지 않게 아래에서 자름
+    P = P[P["date"] <= EVAL_END + pd.Timedelta(days=40)]      # 학습 라벨이 2023 말을 넘지 않게 아래에서 자름
     fj = json.load(open(OUT / "features.json"))
     rep = [f"# xs_horizon Walk-Forward [{tag}] (개발 구간 {FOLD_STARTS[0].year}~2023 검증)",
            f"생성 {time.strftime('%Y-%m-%d %H:%M')} · 폴드 6개월 × {len(FOLD_STARTS)} · 학습 {TRAIN_YEARS}년 롤링 · 상위 {TOP_N} 동일가중", ""]
     for h in a.h:
         feats = [f for k_, g in fj[str(h)].items() if k_ not in a.drop_groups for f in g]
-        Ph = P[P["date"] <= DEV_END]
+        Ph = P[P["date"] <= EVAL_END]
         log(f"h={h} 피쳐 {len(feats)}개")
         Pr = run_h(Ph, h, feats, a.targets)
         Pr.to_parquet(OUT / f"wf_preds_{h}_{tag}.parquet", index=False)
