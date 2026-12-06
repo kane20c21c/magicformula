@@ -122,18 +122,27 @@ def fit_predict(Tr, AB, V, fs, y, threads):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--h", type=int, required=True); ap.add_argument("--threads", type=int, default=3)
+    ap.add_argument("--folds", nargs="*", default=None, help="참고 구간: 검증 폴드 시작일들")
+    ap.add_argument("--fold-months", type=int, default=6); ap.add_argument("--eval-end", default=None); ap.add_argument("--tag", default="")
     a = ap.parse_args(); h, th = a.h, a.threads; y = f"T3k_{h}"
+    global FOLDS
+    if a.folds:
+        FOLDS = pd.DatetimeIndex(pd.to_datetime(a.folds))
+    end = pd.Timestamp(a.eval_end) if a.eval_end else DEV_END
+    sfx = f"_{a.tag}" if a.tag else ""
     feats = json.load(open(OUT / "features.json"))["all"]
     P = pd.read_parquet(OUT / "panel.parquet", columns=["date", "ticker", "in_uni", f"R{h}", f"T1_{h}", y] + feats)
-    P = P[P["date"] <= DEV_END]
+    P = P[P["date"] <= end]
     dates = np.array(sorted(P["date"].unique()))
     preds, sels = [], []
     for fs0 in FOLDS:
-        fe = fs0 + pd.DateOffset(months=6) - pd.Timedelta(days=1)
-        vi = (dates >= np.datetime64(fs0)) & (dates <= np.datetime64(fe)) & (dates <= dates[-(h + 2)])
+        fe = fs0 + pd.DateOffset(months=a.fold_months) - pd.Timedelta(days=1)
+        vi = (dates >= np.datetime64(fs0)) & (dates <= np.datetime64(fe))
+        if end == DEV_END:
+            vi &= dates <= dates[-(h + 2)]      # 개발: 라벨이 개발 구간 끝을 넘는 날은 뺀다
         first = np.argmax(vi); tr_end = dates[first - (h + 2)]
         tr_start = np.datetime64(fs0 - pd.DateOffset(years=TRAIN_YEARS))
-        Tr = P[(P["date"] >= tr_start) & (P["date"] <= tr_end) & P[y].notna()]
+        Tr = P[(P["date"] >= tr_start) & (P["date"] <= tr_end) & P[y].notna()]      # 학습 라벨은 tr_end + h+1 시가까지 — 검증 시작 전
         V = P[P["date"].isin(dates[vi]) & P["in_uni"]].copy()
         t0 = time.time()
         fs, rec, AB = select(Tr, feats, y, h, th)
@@ -144,8 +153,8 @@ def main():
             o[k] = v
         o["fold"] = str(fs0.date())[:7]; o["n_feat"] = len(fs); preds.append(o)
         log(f"h={h} {fs0.date()} · 학습 {len(Tr):,}행 · 피쳐 {len(feats)}→{int(rec['stage1'].sum())}→{len(fs)} · {time.time() - t0:.0f}초")
-        pd.concat(preds).to_parquet(OUT / f"wfa_preds_{h}.parquet", index=False)
-        pd.concat(sels).to_csv(OUT / f"wfa_sel_{h}.csv", index=False)
+        pd.concat(preds).to_parquet(OUT / f"wfa_preds_{h}{sfx}.parquet", index=False)
+        pd.concat(sels).to_csv(OUT / f"wfa_sel_{h}{sfx}.csv", index=False)
     log("끝")
 
 
