@@ -39,6 +39,11 @@
    "at": "2026-12-05 10:55",
    "by": "kms_store.py",
    "what": "flow 2026-10-29→2026-12-04: pykrx 원 단위, 58,576행"
+  },
+  {
+   "at": "2026-12-07 13:29",
+   "by": "kms_store.py",
+   "what": "dart_factors 재생성 — DART fnlttMultiAcnt 직접 (영업이익/자본총계 · 자산총계/전년 보고서 자산총계 − 1, 연결 우선, FY2015~2025, 라벨 ~2026-12) · 옛 파일 dart_factors.parquet.bak_20261207_132931"
   }
  ],
  "status": "current",
