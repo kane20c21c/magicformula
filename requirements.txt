@@ -20,6 +20,9 @@ pyyaml>=6.0           # configs/active_strategy.yaml 로더
 # ── vault parquet 읽기 (vault 가 이미 사용 중이면 중복 OK) ──
 pyarrow>=14.0         # 또는 fastparquet — 둘 중 하나만 있어도 됨
 
+# ── 테느포트 (룰 7, tene/) — 팩트 체인 14단계가 시스템 python3(/usr/local/bin) 로 돈다 ──
+lightgbm>=4.0         # tene/model.py 가 tene/models/*/*.txt 를 읽는다 (에어 검증 4.7.0). macOS 는 libomp 필요(brew install libomp)
+
 # ── 선택 의존성 (있으면 더 풍부, 없어도 동작) ─────────────
 # matplotlib>=3.7     # analysis/backtest 의 equity_curves.png 차트
 # ruamel.yaml>=0.18   # update_strategy 가 yaml 주석 보존 갱신에 사용
