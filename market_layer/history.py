@@ -15,6 +15,8 @@
 ⚠ **유효 구간 밖은 결측(NA)이다** — 판정기는 시작값을 '보유'로 두고 결측일은 직전 상태를 유지하므로
   재료가 쌓이기 전 구간이 '상승·보유'로 보인다. 이 표는 그 구간을 지운다.
     브레드스 : 20일 지수평균 − 250일 중앙값이 처음으로 ±band 를 넘은 날부터 (그 전 상태는 시작값에 달려 있다)
+               v1.1(2026-12-10~) 브레드스 = 와이드버스 개별 종목, 재료가 패널 기간(2023-01-02~)이라 2023-06 무렵부터 유효.
+               그 전 구간(전 종목 v1.0, 2015~)은 output/market_layer/archive/ 동결본 — 연구 재현용, 운영은 읽지 않는다.
     C2       : 두 지수의 200일선이 모두 생긴 뒤, 괴리형(둘 다 위)이 처음 성립한 날부터
     p5 = 브레드스 유효부터 · p7 = 둘 다 유효부터 · regime = 둘 다 유효부터
 ⚠ 구간 길이를 비교할 땐 _cens 가 빈 문자열인 구간만 쓸 것 — 첫 구간은 시작을, 마지막 구간은 끝을 모른다.
@@ -128,14 +130,17 @@ def build_history(k_open: pd.Series, k_close: pd.Series, tmi_close: pd.Series, r
 # ── 저장·읽기 ────────────────────────────────────────────────────────────────
 
 def last_confirmed_day(root: Optional[Path] = None, breadth_path: Optional[Path] = None) -> pd.Timestamp:
-    """코스피 200 · 중형 TMI · KRX 확정 브레드스가 **모두** 있는 마지막 날 — 표에는 확정 재료만 싣는다."""
-    from .inputs import _index, _llv
+    """코스피 200 · 중형 TMI · 와이드버스 확정 브레드스가 **모두** 있는 마지막 날 — 표에는 확정 재료만 싣는다."""
+    from .inputs import _index, _llv, BREADTH_SOURCE, BREADTH_CONFIRMED
     root = _llv(root)
     from stolab_data import market_breadth as mb
     K, T = _index(root, "KOSPI200"), _index(root, "KRX_TMI_MID")
     bdf = mb.load_breadth(Path(breadth_path) if breadth_path else root / "data" / "market_breadth.parquet")
-    krx = mb.ratio_series(bdf, mb.SOURCE_KRX, mb.KRX_PHASE)
-    return min(K.dropna(subset=["Close"]).index.max(), T.dropna(subset=["Close"]).index.max(), krx.index.max())
+    conf = mb.ratio_series(bdf, BREADTH_SOURCE, BREADTH_CONFIRMED)
+    if conf.empty:
+        raise RuntimeError("와이드버스 확정 브레드스(LLV market_breadth Source=WIDE, close) 없음 — "
+                           "LLV scripts/backfill_market_breadth.py --wide 먼저")
+    return min(K.dropna(subset=["Close"]).index.max(), T.dropna(subset=["Close"]).index.max(), conf.index.max())
 
 
 def update_history(out_path: Optional[Path] = None, root: Optional[Path] = None, dry_run: bool = False) -> dict:
@@ -150,7 +155,7 @@ def update_history(out_path: Optional[Path] = None, root: Optional[Path] = None,
     meta = {"version": DEFAULT.version, "generated_at": datetime.now().isoformat(timespec="seconds"),
             "as_of": day.strftime("%Y-%m-%d"), "rows": int(len(h)),
             "first_date": h.index.min().strftime("%Y-%m-%d"), **info,
-            "breadth_source": f"LLV market_breadth KRX close 전 종목 ({br.index.min():%Y-%m-%d}~{br.index.max():%Y-%m-%d}, {len(br)}일)",
+            "breadth_source": f"LLV market_breadth WIDE close 와이드버스 개별 종목 ({br.index.min():%Y-%m-%d}~{br.index.max():%Y-%m-%d}, {len(br)}일)",
             "tmi_source": "LLV KRX_TMI_MID", "k200_source": "LLV KOSPI200",
             "spells": {n: int(h[f"{n}_spell"].max()) if h[f"{n}_spell"].notna().any() else 0 for n in ("breadth", "c2", "regime")},
             "latest": {c: (None if pd.isna(h[c].iloc[-1]) else (h[c].iloc[-1] if isinstance(h[c].iloc[-1], str) else

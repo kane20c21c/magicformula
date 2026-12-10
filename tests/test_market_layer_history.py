@@ -121,7 +121,7 @@ def test_attach_regime_d1_and_lag(hist):
 
 @pytest.fixture
 def llv_root(tmp_path):
-    """가짜 LLV — 300일 확정 재료 + 마지막 날은 한국투자 잠정만 (표에는 확정 마지막 날까지만 실려야 한다)."""
+    """가짜 LLV — 300일 확정 재료(와이드버스) + 마지막 날은 와이드버스 잠정만 (표에는 확정 마지막 날까지만 실려야 한다)."""
     if str(_LLV) not in sys.path:
         sys.path.insert(0, str(_LLV))
     from stolab_data import market_breadth as mb
@@ -131,10 +131,9 @@ def llv_root(tmp_path):
     pd.DataFrame({"Date": days, "Ticker": "KOSPI200", "Open": px, "Close": px}).to_parquet(tk / "KOSPI200.parquet")
     pd.DataFrame({"Date": days[:-1], "Ticker": "KRX_TMI_MID", "Close": px[:-1] * 2}).to_parquet(tk / "KRX_TMI_MID.parquet")
     adv = np.where(np.arange(299) < 200, 400, 650)
-    rows = [{"Date": d, "Market": m, "Source": "KRX", "Phase": "close", "Adv": int(a), "Dec": 1000 - int(a), "Flat": 10}
-            for d, a in zip(days[:-1], adv) for m in mb.MARKETS]
-    rows += [{"Date": days[-1], "Market": m, "Source": "KIS", "Phase": "sig", "Adv": 700, "Uplm": 3, "Dec": 300, "Lslm": 0,
-              "Flat": 20} for m in mb.MARKETS]
+    rows = [{"Date": d, "Market": "WIDE", "Source": "WIDE", "Phase": "close", "Adv": int(a), "Dec": 1000 - int(a), "Flat": 10}
+            for d, a in zip(days[:-1], adv)]
+    rows += [{"Date": days[-1], "Market": "WIDE", "Source": "WIDE", "Phase": "sig", "Adv": 700, "Dec": 300, "Flat": 20}]
     mb.save_breadth(pd.DataFrame(rows), tmp_path / "data" / "market_breadth.parquet")
     return tmp_path, days
 
@@ -148,3 +147,15 @@ def test_update_history_uses_confirmed_only(llv_root, tmp_path):
     assert pd.to_datetime(h.index).max() == days[-2] and len(h) == 299
     assert out.with_suffix(".meta.json").exists() and m["breadth_valid_from"] is not None
     assert h.breadth.dropna().astype(bool).iloc[-1]                 # 비율이 0.40 → 0.65 로 오른 뒤 상승
+
+
+def test_operation_never_reads_archive():
+    """v1.0(전 종목) 동결본 output/market_layer/archive/ 는 연구 재현용 — 운영 코드는 읽지 않는다 (케인 2026-12-10)."""
+    root = Path(__file__).resolve().parents[1]
+    files = list((root / "market_layer").glob("*.py")) + list((root / "bounce_rule").glob("*.py")) + \
+        list((root / "jdh_rule").glob("*.py")) + [root / "scripts" / n for n in
+                                                   ("market_layer_signal.py", "market_layer_history.py", "jdh_signal.py")]
+    for f in files:
+        src = f.read_text(encoding="utf-8")
+        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+        assert "archive" not in code.split('"""', 2)[-1], f"{f.name} 가 archive 를 참조한다"

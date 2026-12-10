@@ -3,10 +3,12 @@
 
   코스피 200 시가·종가 : LLV data/ohlcv/tickers/KOSPI200.parquet   (그날 행 = 19:00·20:30 kis_update, 다음 날 08:01 KRX 가 덮어씀)
   KRX 중형 TMI 종가    : LLV data/ohlcv/tickers/KRX_TMI_MID.parquet (08:01 daily_update — 다음 날 확정)
-  시장 브레드스 비율   : LLV data/market_breadth.parquet — KRX 확정치(다음 날) 이력 + 판정일만 한국투자 잠정치
+  브레드스 비율        : LLV data/market_breadth.parquet Source=WIDE — **와이드버스 개별 종목** (v1.1, 2026-12-10 케인)
+                         확정(close, 패널 종가 · 08:01) 이력 + 판정일만 잠정(sig, 15:33 정규장 종가 · 19:00)
+                         기간 = LLV 패널 기간(2023-01-02~). 전 종목 KIS·KRX 등락 수는 v1.1 부터 판정에 쓰지 않는다.
 
 판정일(as_of) 값이 아직 없을 때 (19:10 잠정 판정의 정상 상태)
-  브레드스 : KRX 확정 없음 → 한국투자 값 (KIS_PHASES 순서대로 첫 번째 있는 시점) → 그것도 없으면 결측 = 전날 상태 유지
+  브레드스 : 와이드버스 확정 없음 → 와이드버스 잠정(sig) → 그것도 없으면 결측 = 전날 상태 유지
   TMI      : 결측 = 그날 200일선 상태를 전날 그대로 둔다 (judge.ma_state 가 결측일을 '유지' 로 처리)
 ⚠ **판정일이 아닌 날의 결측은 사고다** — 200일선 창 안에 하루라도 빠지면 그 뒤 199일 동안 이평이 비어
   상태가 조용히 얼어붙는다. load_inputs 가 찾아 InputGapError 로 멈춘다 (배치 실패로 드러나게).
@@ -21,10 +23,11 @@ from typing import Optional
 import pandas as pd
 
 LLV_ROOT = Path(__file__).resolve().parents[2] / "LongLiveVault"
-# 판정일 한국투자 잠정치를 고를 시점 순서 — reg 15:33 · sig 19:00 · fact 20:30.
-# 2026-11-10 실측(하루치): 애프터마켓(16:00~20:00)은 이 값을 바꾸지 않았다 — 15:35·16:41·19:06 등락 수·지수·
-#   누적 거래량이 모두 같았다. 그래도 정규장 확정 직후인 reg 를 맨 앞에 두어 애프터 영향 가능성을 원천 차단한다.
-KIS_PHASES = ("reg", "sig", "fact")
+# 브레드스 원천 (v1.1, 2026-12-10 케인 — 판정 재료가 와이드버스를 벗어나지 않게). 정의는 LLV market_breadth 머리말.
+BREADTH_SOURCE = "WIDE"
+BREADTH_CONFIRMED = "close"   # 패널 종가 전일 대비 (08:01 KRX 확정 패널)
+BREADTH_PROVISIONAL = "sig"   # 판정일 종가 = 15:33 스냅샷 정규장 종가 (19:00 kis_update)
+SRC_CONFIRMED = "와이드버스 확정"
 GAP_LOOKBACK = 260            # 결측 검사 창 (거래일) — 200일선 + 여유
 
 
@@ -55,8 +58,7 @@ def _index(root: Path, name: str) -> pd.DataFrame:
     return d.drop_duplicates("Date", keep="last").set_index("Date").sort_index()
 
 
-def load_inputs(as_of=None, root: Optional[Path] = None, kis_phases: tuple = KIS_PHASES,
-                breadth_path: Optional[Path] = None) -> Inputs:
+def load_inputs(as_of=None, root: Optional[Path] = None, breadth_path: Optional[Path] = None) -> Inputs:
     """as_of(기본 = 코스피 200 마지막 날)까지의 재료를 읽는다. 판정일 값의 출처는 Inputs.source 에 남긴다."""
     root = _llv(root)
     from stolab_data import market_breadth as mb
@@ -78,25 +80,22 @@ def load_inputs(as_of=None, root: Optional[Path] = None, kis_phases: tuple = KIS
                             f"LLV backfill_krx_tmi_mid.py --resume 또는 daily_update {{날짜}} 로 메울 것")
     src["tmi"] = "KRX 확정" if day in T.index and pd.notna(T.loc[day, "Close"]) else "그날 없음 — 200일선 상태 전날 유지(잠정)"
 
-    # 브레드스 — KRX 확정 이력 + 판정일만 한국투자
+    # 브레드스 — 와이드버스 확정 이력 + 판정일만 와이드버스 잠정 (v1.1)
     bdf = mb.load_breadth(Path(breadth_path) if breadth_path else root / "data" / "market_breadth.parquet")
-    krx = mb.ratio_series(bdf, mb.SOURCE_KRX, mb.KRX_PHASE).loc[:day]
-    ratio, src["breadth"] = krx[krx.index < day], None
-    if day in krx.index:
-        ratio = krx; src["breadth"] = "KRX 확정"
+    conf = mb.ratio_series(bdf, BREADTH_SOURCE, BREADTH_CONFIRMED).loc[:day]
+    ratio = conf[conf.index < day]
+    if day in conf.index:
+        ratio = conf; src["breadth"] = SRC_CONFIRMED
     else:
-        for ph in kis_phases:
-            try:
-                s = mb.ratio_series(bdf, mb.SOURCE_KIS, ph)
-            except ValueError as e:                    # 한국투자 상승·상한 정의 미확정
-                src["breadth"] = f"한국투자 사용 불가 ({e})"
-                break
-            if day in s.index:
-                ratio = pd.concat([ratio, s.loc[[day]]]); src["breadth"] = f"한국투자 {ph} (잠정)"
-                break
-        if src["breadth"] is None or src["breadth"].startswith("한국투자 사용 불가"):
-            src["breadth"] = (src["breadth"] or "그날 없음") + " — 브레드스 상태 전날 유지(잠정)"
-    gaps = past[-250:].difference(krx.index)
-    src["breadth_gaps_250d"] = [d.strftime("%Y-%m-%d") for d in gaps]
-    src["provisional"] = not (src["tmi"] == "KRX 확정" and src["breadth"] == "KRX 확정")
+        sig = mb.ratio_series(bdf, BREADTH_SOURCE, BREADTH_PROVISIONAL)
+        if day in sig.index:
+            ratio = pd.concat([ratio, sig.loc[[day]]]); src["breadth"] = "와이드버스 잠정 (15:33 정규장 종가)"
+        else:
+            src["breadth"] = "와이드버스 그날 없음 — 브레드스 상태 전날 유지(잠정)"
+    src["breadth_from"] = None if conf.empty else conf.index.min().strftime("%Y-%m-%d")
+    recent = past[-250:]
+    if not conf.empty:
+        recent = recent[recent >= conf.index.min()]
+    src["breadth_gaps_250d"] = [d.strftime("%Y-%m-%d") for d in recent.difference(conf.index)]
+    src["provisional"] = not (src["tmi"] == "KRX 확정" and src["breadth"] == SRC_CONFIRMED)
     return Inputs(day, K["Open"].astype(float), K["Close"].astype(float), T["Close"].astype(float), ratio, src)

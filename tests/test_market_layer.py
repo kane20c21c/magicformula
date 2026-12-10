@@ -123,7 +123,8 @@ _LLV = Path(__file__).resolve().parents[2] / "LongLiveVault"
 
 @pytest.fixture
 def llv_root(tmp_path):
-    """가짜 LLV — 코스피 200·TMI 300일, KRX 확정 브레드스는 마지막 날 빼고, 마지막 날은 한국투자 sig 만."""
+    """가짜 LLV — 코스피 200·TMI 300일, 와이드버스 확정 브레드스는 마지막 날 빼고, 마지막 날은 와이드버스 sig 만.
+    전 종목 KRX·KIS 행도 넣는다 — v1.1 판정은 이것을 읽으면 안 된다 (값을 일부러 다르게)."""
     if str(_LLV) not in sys.path:
         sys.path.insert(0, str(_LLV))
     from stolab_data import market_breadth as mb
@@ -132,34 +133,43 @@ def llv_root(tmp_path):
     px = 800 + np.arange(300, dtype=float)
     pd.DataFrame({"Date": days, "Ticker": "KOSPI200", "Open": px, "Close": px}).to_parquet(tk / "KOSPI200.parquet")
     pd.DataFrame({"Date": days[:-1], "Ticker": "KRX_TMI_MID", "Close": px[:-1] * 2}).to_parquet(tk / "KRX_TMI_MID.parquet")
-    rows = [{"Date": d, "Market": m, "Source": "KRX", "Phase": "close", "Adv": 500, "Dec": 500, "Flat": 10}
-            for d in days[:-1] for m in mb.MARKETS]
-    rows += [{"Date": days[-1], "Market": m, "Source": "KIS", "Phase": "sig", "Adv": 700, "Uplm": 3, "Dec": 300, "Lslm": 0,
+    rows = [{"Date": d, "Market": "WIDE", "Source": "WIDE", "Phase": "close", "Adv": 150, "Dec": 150, "Flat": 10}
+            for d in days[:-1]]
+    rows += [{"Date": days[-1], "Market": "WIDE", "Source": "WIDE", "Phase": "sig", "Adv": 210, "Dec": 90, "Flat": 5}]
+    rows += [{"Date": d, "Market": m, "Source": "KRX", "Phase": "close", "Adv": 100, "Dec": 900, "Flat": 10}
+             for d in days[:-1] for m in mb.MARKETS]
+    rows += [{"Date": days[-1], "Market": m, "Source": "KIS", "Phase": "sig", "Adv": 100, "Uplm": 3, "Dec": 900, "Lslm": 0,
               "Flat": 20} for m in mb.MARKETS]
     mb.save_breadth(pd.DataFrame(rows), tmp_path / "data" / "market_breadth.parquet")
     return tmp_path, days
 
 
-def test_inputs_same_day_provisional(llv_root, monkeypatch):
+def test_inputs_same_day_provisional(llv_root):
     root, days = llv_root
-    from stolab_data import market_breadth as mb
-    monkeypatch.setattr(mb, "KIS_ADV_INCLUDES_LIMIT", True)
     i = MI.load_inputs(root=root)
     assert i.as_of == days[-1] and i.source["provisional"] is True
-    assert i.source["breadth"] == "한국투자 sig (잠정)" and i.source["tmi"].startswith("그날 없음")
+    assert i.source["breadth"] == "와이드버스 잠정 (15:33 정규장 종가)" and i.source["tmi"].startswith("그날 없음")
     assert i.ratio.loc[days[-1]] == pytest.approx(0.7) and i.ratio.loc[days[-2]] == pytest.approx(0.5)
     assert days[-1] not in i.tmi.index                     # TMI 그날 없음 → judge 의 200일선 상태가 전날 유지
     d = judge(i.k_open, i.k_close, i.tmi, i.ratio)
     assert d.index[-1] == days[-1]
 
 
-def test_inputs_kis_definition_unset_keeps_previous(llv_root, monkeypatch):
+def test_inputs_no_wide_sig_keeps_previous(llv_root):
+    """판정일 와이드버스 잠정치가 없으면 브레드스는 전날 상태 유지 — 전 종목 KIS 값으로 대신하지 않는다."""
     root, days = llv_root
-    from stolab_data import market_breadth as mb
-    monkeypatch.setattr(mb, "KIS_ADV_INCLUDES_LIMIT", None)
+    p = root / "data" / "market_breadth.parquet"
+    b = pd.read_parquet(p); b[~((b.Source == "WIDE") & (b.Phase == "sig"))].to_parquet(p)
     i = MI.load_inputs(root=root)
-    assert "사용 불가" in i.source["breadth"] and "전날 유지" in i.source["breadth"]
-    assert days[-1] not in i.ratio.index
+    assert "전날 유지" in i.source["breadth"] and days[-1] not in i.ratio.index
+
+
+def test_inputs_confirmed_uses_wide_only(llv_root):
+    """확정일은 와이드버스 확정치 — 같은 날 전 종목 KRX 확정치(0.1)는 읽지 않는다 (v1.1)."""
+    root, days = llv_root
+    i = MI.load_inputs(days[-2], root=root)
+    assert i.source["breadth"] == MI.SRC_CONFIRMED
+    assert i.ratio.loc[days[-2]] == pytest.approx(0.5) and i.source["breadth_from"] == days[0].strftime("%Y-%m-%d")
 
 
 def test_inputs_past_gap_raises(llv_root):

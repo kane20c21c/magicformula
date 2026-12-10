@@ -7,9 +7,10 @@
     python3 scripts/market_layer_signal.py --dry-run    # 저장 없이 출력만
     python3 scripts/market_layer_signal.py --confirm    # 아침 확정 배치 (08:40) — 확정 재료가 없으면 쓰지 않고 exit 1
 
-단계는 재료가 정한다 — 판정일의 TMI·브레드스가 모두 KRX 확정이면 '확정', 하나라도 잠정이면 '잠정'.
-  19:10 저녁 판정  : 브레드스 = 한국투자 잠정, TMI = 전날 200일선 상태 유지 → 잠정
-  다음 날 아침 재판정: 08:01 LLV 가 KRX 확정치를 채운 뒤 → 확정 (같은 파일에 덧붙이고 잠정과 같은지 기록)
+단계는 재료가 정한다 — 판정일의 TMI·브레드스가 모두 확정이면 '확정', 하나라도 잠정이면 '잠정'.
+  19:10 저녁 판정  : 브레드스 = 와이드버스 잠정(15:33 정규장 종가), TMI = 전날 200일선 상태 유지 → 잠정
+  다음 날 아침 재판정: 08:01 LLV 가 KRX 확정치(TMI·패널)와 와이드버스 확정 등락 수를 채운 뒤 → 확정
+브레드스 = 와이드버스 개별 종목 (v1.1, 2026-12-10 케인 — LLV market_breadth Source=WIDE).
 출력 = output/market_layer/YYYYMMDD.json
 실행 = SP 저녁 체인 12단계(잠정) · 08:40 com.stolab.magicformula-market-layer-confirm(--confirm, 확정)
 소비자 = SP 유스윙포트(app/uswing — 다음 거래일 09:10 게이트) · 알림도 SP 가 보낸다.
