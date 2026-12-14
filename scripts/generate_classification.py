@@ -111,32 +111,37 @@ def compute(cfg: dict) -> dict:
 
     # 1차: 종목별 R²/slope/BH
     recs: dict[str, dict] = {}
-    for tkr, g in panel.groupby("Ticker"):
-        g = g.sort_values("Date")
-        g = g[g["Date"] >= w0]
+    for tkr, g_all in panel.groupby("Ticker"):
+        g_all = g_all.sort_values("Date")
+        g = g_all[g_all["Date"] >= w0]
         if w1 is not None:
             g = g[g["Date"] <= w1]
-        if len(g) < 30:
-            continue
-        c = g["Close"].dropna()
-        r2, slope = _fit_r2_slope(c)
-        bh = float(c.iloc[-1] / c.iloc[0] - 1.0)
         # 이름: LLV ticker_list(빈 문자열 많음) → parquet Name 컬럼 폴백
         nm = names.get(tkr) or ""
-        if not nm and "Name" in g.columns:
-            nm_vals = g["Name"].dropna()
+        if not nm and "Name" in g_all.columns:
+            nm_vals = g_all["Name"].dropna()
             nm = str(nm_vals.iloc[-1]) if len(nm_vals) else ""
         _scr = sectors.get(tkr)
+        c = g["Close"].dropna()
+        if len(g) < 30:
+            # 분류 보류 (2026-12-14 케인 — 창 끝 고정): 구간 안 표본 부족(대개 창 끝 이후 상장).
+            # 빼면 MOp build_panel 이 '섹터 미부착' 으로 멈춘다 — 섹터는 싣고 셀만 비운다.
+            r2 = slope = bh = None
+        else:
+            r2, slope = _fit_r2_slope(c)
+            r2, slope = round(r2, 6), round(slope, 8)
+            bh = round(float(c.iloc[-1] / c.iloc[0] - 1.0), 6)
         recs[tkr] = dict(
             ticker=tkr, name=nm, sector=_scr,
             # ⚠ 섹터 성격 판정은 sector 가 아니라 **sector_cls** 로 한다.
             #   화면 섹터를 그대로 쓰면 1~2종목 섹터에서 중앙값이 무의미해진다.
             sector_cls=agg.get(_scr, _scr),
-            r2=round(r2, 6), slope=round(slope, 8), bh=round(bh, 6), n=int(len(g)),
+            r2=r2, slope=slope, bh=bh, n=int(len(g)),
         )
 
-    # 섹터 R² 중앙값
+    # 섹터 R² 중앙값 (분류 보류 종목은 r2=None → 빠진다)
     sec_df = pd.DataFrame(recs).T
+    sec_df["r2"] = pd.to_numeric(sec_df["r2"], errors="coerce")
     sec_med = sec_df.groupby("sector_cls")["r2"].median().to_dict()
 
     # 2차: 셀 배정
@@ -144,6 +149,14 @@ def compute(cfg: dict) -> dict:
         r2 = r["r2"]; slope = r["slope"]
         smed = float(sec_med.get(r["sector_cls"], np.nan))
         r["sector_med_r2"] = round(smed, 6)
+        if r2 is None:
+            r["stock_type"] = "분류보류"
+            r["sector_type"] = ("추세" if smed >= cut["sector_trend_medr2"] else "타이밍") if smed == smed else None
+            r["cell4"] = None
+            r["precision_timing"] = False
+            r["signal_rules"] = None
+            r["pending_reason"] = f"구간({cfg['window_start']}~{cfg.get('window_end') or '최신'}) 안 표본 {r['n']}행 < 30"
+            continue
         # 종목성격
         if r2 >= cut["stock_trend_r2"] and slope > 0:
             stock_type = "추세형-우상향"
@@ -200,6 +213,8 @@ def check_against_groups(result: dict) -> None:
             print(f"  누락 {t} {row['Name']}"); continue
         n += 1
         c = cl[t]
+        if c["r2"] is None:
+            r2d += 1; print(f"  분류보류 {t} {row['Name']}: {c.get('pending_reason')}"); continue
         if abs(float(c["r2"]) - float(row["R2"])) > 1e-3:
             r2d += 1; print(f"  R²차이 {t} {row['Name']}: gen {c['r2']:.4f} vs sg {float(row['R2']):.4f}")
         sg_cell = row["셀4"] if pd.notna(row["셀4"]) else None
@@ -219,6 +234,9 @@ def main() -> int:
     args = ap.parse_args()
     cfg = load_config()
     result = compute(cfg)
+    pend = [(t, r["name"]) for t, r in result["classifications"].items() if r["r2"] is None]
+    print(f"구간 {cfg['window_start']} ~ {cfg.get('window_end') or '최신'} · {len(result['classifications'])}종목 · 분류보류 {len(pend)}"
+          + (f": {pend[:10]}" if pend else ""))
     check_against_groups(result)
     if not args.check:
         save(result)
