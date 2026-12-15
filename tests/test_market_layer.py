@@ -199,3 +199,73 @@ def test_merge_file_records_provisional_vs_confirmed(tmp_path):
     p.write_text(__import__("json").dumps(out), encoding="utf-8")
     out2 = m.merge_file(p, "confirmed", {"states": {"p7": "보유", "p5": "현금"}}, "2026-11-10")
     assert out2["provisional"] == a and out2["provisional_matches_confirmed"] is False
+
+
+
+# ── 아침 확정 대기 (2026-12-15 케인 — 08:40 → 08:08, 재료 올 때까지 1분 간격, 마감 08:55) ──
+
+class _Inp:
+    def __init__(self, prov):
+        self.source = {"provisional": prov, "breadth": "b", "tmi": "t"}
+
+
+def _clock(times):
+    from datetime import datetime as _dt
+    it = iter(times)
+    last = [None]
+
+    def now():
+        try:
+            last[0] = _dt(2026, 12, 15, *next(it))
+        except StopIteration:
+            pass
+        return last[0]
+    return now
+
+
+def test_wait_confirmed_returns_when_materials_arrive(monkeypatch):
+    m = _script()
+    seq = iter([_Inp(True), _Inp(True), _Inp(False)])
+    monkeypatch.setattr(m, "load_inputs", lambda target: next(seq))
+    sleeps = []
+    inp, waited = m.wait_confirmed(None, until="08:55", poll=60,
+                                   now_fn=_clock([(8, 8), (8, 9)]), sleep=sleeps.append)
+    assert inp.source["provisional"] is False and waited == 120 and sleeps == [60, 60]
+
+
+def test_wait_confirmed_gives_up_at_deadline(monkeypatch):
+    m = _script()
+    monkeypatch.setattr(m, "load_inputs", lambda target: _Inp(True))
+    sleeps = []
+    inp, waited = m.wait_confirmed(None, until="08:55", poll=60,
+                                   now_fn=_clock([(8, 54), (8, 55)]), sleep=sleeps.append)
+    assert inp.source["provisional"] is True and sleeps == [60]
+
+
+def test_wait_confirmed_no_wait_when_already_confirmed(monkeypatch):
+    m = _script()
+    monkeypatch.setattr(m, "load_inputs", lambda target: _Inp(False))
+    inp, waited = m.wait_confirmed(None, until="08:55", poll=60,
+                                   now_fn=_clock([(8, 8)]), sleep=lambda s: (_ for _ in ()).throw(AssertionError))
+    assert waited == 0
+
+
+def test_wait_confirmed_input_gap_not_retried(monkeypatch):
+    m = _script()
+    calls = []
+
+    def boom(target):
+        calls.append(1); raise m.InputGapError("gap")
+    monkeypatch.setattr(m, "load_inputs", boom)
+    with pytest.raises(m.InputGapError):
+        m.wait_confirmed(None, until="08:55", poll=60, now_fn=_clock([(8, 8)]), sleep=lambda s: None)
+    assert len(calls) == 1
+
+
+def test_confirm_main_exit1_after_deadline_without_writing(monkeypatch, tmp_path):
+    m = _script()
+    monkeypatch.setattr(m, "wait_confirmed", lambda target: (type("I", (), {"source": {"provisional": True, "breadth": "b", "tmi": "t"},
+                                                                         "as_of": __import__("pandas").Timestamp("2026-12-14")})(), 2820.0))
+    monkeypatch.setattr(m, "OUT_DIR", tmp_path)
+    assert m.main(["20261214", "--confirm"]) == 1
+    assert not list(tmp_path.iterdir())

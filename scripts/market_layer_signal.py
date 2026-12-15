@@ -5,21 +5,26 @@
     python3 scripts/market_layer_signal.py              # LLV 코스피 200 마지막 날 기준 (휴장 가드)
     python3 scripts/market_layer_signal.py 20261109     # 특정 날짜
     python3 scripts/market_layer_signal.py --dry-run    # 저장 없이 출력만
-    python3 scripts/market_layer_signal.py --confirm    # 아침 확정 배치 (08:40) — 확정 재료가 없으면 쓰지 않고 exit 1
+    python3 scripts/market_layer_signal.py --confirm    # 아침 확정 배치 (08:08) — 확정 재료를 기다리다(마감 08:55) 없으면 쓰지 않고 exit 1
 
 단계는 재료가 정한다 — 판정일의 TMI·브레드스가 모두 확정이면 '확정', 하나라도 잠정이면 '잠정'.
   19:10 저녁 판정  : 브레드스 = 와이드버스 잠정(15:33 정규장 종가), TMI = 전날 200일선 상태 유지 → 잠정
   다음 날 아침 재판정: 08:01 LLV 가 KRX 확정치(TMI·패널)와 와이드버스 확정 등락 수를 채운 뒤 → 확정
 브레드스 = 와이드버스 개별 종목 (v1.1, 2026-12-10 케인 — LLV market_breadth Source=WIDE).
 출력 = output/market_layer/YYYYMMDD.json
-실행 = SP 저녁 체인 12단계(잠정) · 08:40 com.stolab.magicformula-market-layer-confirm(--confirm, 확정)
+실행 = SP 저녁 체인 12단계(잠정) · 08:08 com.stolab.magicformula-market-layer-confirm(--confirm, 확정)
+  아침 확정은 2026-12-15 08:40 → 08:08 (케인 — "아침 시장 판단은 빠를수록 좋다"). LLV 아침 단계가 끝나는 시각이
+  KRX 응답에 따라 08:05~08:30 으로 흔들려서, 재료가 확정될 때까지 1분 간격으로 다시 읽는다 (마감 08:55 — 09:10 유스윙 전).
+  환경변수 MARKET_LAYER_CONFIRM_UNTIL (HH:MM, 기본 08:55) · MARKET_LAYER_CONFIRM_POLL_SEC (기본 60).
 소비자 = SP 유스윙포트(app/uswing — 다음 거래일 09:10 게이트) · 알림도 SP 가 보낸다.
 재료 결측(판정일 아닌 날) = InputGapError → exit 1 (배치 실패로 드러나게).
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from datetime import date, datetime
 from pathlib import Path
 
@@ -66,6 +71,34 @@ def build_block(inp, d: pd.DataFrame) -> dict:
     }
 
 
+CONFIRM_UNTIL = os.getenv("MARKET_LAYER_CONFIRM_UNTIL", "08:55")
+CONFIRM_POLL_SEC = float(os.getenv("MARKET_LAYER_CONFIRM_POLL_SEC", "60"))
+
+
+def wait_confirmed(target, until: str = None, poll: float = None, now_fn=datetime.now, sleep=time.sleep):
+    """확정 재료(TMI·와이드버스 확정 브레드스)가 들어올 때까지 다시 읽는다 — (재료, 기다린 초).
+
+    마감(until, 오늘 HH:MM)이 지나면 마지막으로 읽은 재료를 그대로 돌려준다 (호출부가 잠정이면 쓰지 않고 exit 1).
+    InputGapError(지난 날 결측)는 기다려도 풀리지 않으므로 그대로 올린다.
+    """
+    until = until or CONFIRM_UNTIL
+    poll = CONFIRM_POLL_SEC if poll is None else poll
+    hh, mm = (int(x) for x in until.split(":"))
+    waited = 0.0
+    while True:
+        inp = load_inputs(target)
+        if not inp.source["provisional"]:
+            return inp, waited
+        now = now_fn()
+        if now >= now.replace(hour=hh, minute=mm, second=0, microsecond=0):
+            return inp, waited
+        if waited == 0:
+            print(f"… 확정 재료 기다림 (마감 {until}, {poll:.0f}초 간격) — 브레드스: {inp.source['breadth']} · TMI: {inp.source['tmi']}",
+                  flush=True)
+        sleep(poll)
+        waited += poll
+
+
 def merge_file(path: Path, stage: str, block: dict, as_of: str) -> dict:
     """같은 날 파일에 단계별 블록을 넣는다 — 잠정은 잠정 칸, 확정은 확정 칸. 둘 다 있으면 같은지 기록."""
     out = {"version": DEFAULT.version, "as_of": as_of, "provisional": None, "confirmed": None, "provisional_matches_confirmed": None}
@@ -92,16 +125,22 @@ def main(argv: list[str]) -> int:
                 print(f"⏸ {date.today()} 휴장일 — 시장 층 판정 skip"); return 0
         except Exception as e:                                     # noqa: BLE001
             print(f"⚠ 거래일 캘린더 확인 실패({e}) — 가드 없이 진행")
+    waited = 0.0
     try:
-        inp = load_inputs(target)
+        if "--confirm" in flags:
+            inp, waited = wait_confirmed(target)
+        else:
+            inp = load_inputs(target)
     except InputGapError as e:
         print(f"✗ 판정 보류 — {e}"); return 1
     stage = "provisional" if inp.source["provisional"] else "confirmed"
     if "--confirm" in flags and stage != "confirmed":
-        # 아침 확정 배치(08:40) — 확정 재료가 아직 없으면 쓰지 않는다. 덮으면 19:10 잠정 블록이 아침 잠정으로 바뀐다.
-        print(f"✗ {inp.as_of:%Y-%m-%d} 확정 재료 아직 없음 — 브레드스: {inp.source['breadth']} · TMI: {inp.source['tmi']}"
-              " (LLV 08:01 daily_update 확인)")
+        # 아침 확정 배치(08:08, 마감까지 대기) — 확정 재료가 끝내 없으면 쓰지 않는다. 덮으면 19:10 잠정 블록이 아침 잠정으로 바뀐다.
+        print(f"✗ {inp.as_of:%Y-%m-%d} 확정 재료 아직 없음 ({waited:.0f}초 기다림, 마감 {CONFIRM_UNTIL}) — "
+              f"브레드스: {inp.source['breadth']} · TMI: {inp.source['tmi']} (LLV 08:01 daily_update 확인)")
         return 1
+    if waited:
+        print(f"✓ 확정 재료 도착 — {waited:.0f}초 기다림")
     d = judge(inp.k_open, inp.k_close, inp.tmi, inp.ratio)
     block = build_block(inp, d)
     as_of = inp.as_of.strftime("%Y-%m-%d")
