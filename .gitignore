@@ -66,7 +66,9 @@ docs/holdtiming/archive_llv_*/
 #   아예 탐색하지 않아** 하위 파일을 `!` 로 되살릴 수 없다. 아래 예외 2건을
 #   살리려면 반드시 `/*` 형태여야 한다 (2026-08-25 실측으로 확인).
 korean_mkt_study/data/*
-korean_mkt_study/out/
+korean_mkt_study/out/*
+# 시도 기록부는 추적 (체크 칸 ⑥ DSR 의 N 근거, 케인 2026-12-15). 수익률 파일(out/trial_returns/)은 미추적
+!korean_mkt_study/out/trial_ledger.jsonl
 
 # 예외 ①: 그림자 추적 상태 — 2026-11-15 부터 운영은 swing/state/ 에 쓴다 (아래). 이 두 파일은 이전 전
 # 마지막 추적본으로만 남는다 (미니 작업 트리가 이 경로를 계속 수정 중이라 git rm 하면 pull 이 막힌다 — 손대지 말 것).
