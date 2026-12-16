@@ -67,7 +67,7 @@ def build_mail(df: pd.DataFrame, asof: str, reg: dict | None = None) -> tuple[st
 <p style="color:#999;font-size:12px">규칙 {DEFAULT.version}: 3일↑ 연속 하락 드라이브 종료 · 낙폭 ≤ −20% · D+1 ≥ 1.65σ60. 근거 MagicFormula/bounce_rule/README.md</p></div>"""
     names = sig.name.tolist(); head = ", ".join(names[:5]) + (f" 외 {len(names)-5}" if len(names) > 5 else "")
     tag = f" · 브레드스 {reg['breadth']}" if reg and reg.get("breadth") else ""
-    return f"[반등 룰] {asof} 신호 {len(sig)}건{tag} — {head}", html
+    return f"[R&O: 반등룰] {asof} 신호 {len(sig)}건{tag} — {head}", html
 
 
 def main(argv: list[str]) -> int:

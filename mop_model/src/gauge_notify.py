@@ -232,7 +232,7 @@ def build_gauge_email(doc: dict) -> tuple[str, str]:
     ptime = doc.get("price_time", "")
     sets = doc.get("sets", [])
 
-    subject = f"[데이 포트] 섹터 오버나이트 게이지 — {d} {ptime} 잠정"
+    subject = f"[R&O] 섹터 오버나이트 게이지 — {d} {ptime} 잠정"   # 이름표 (2026-12-16 케인)
 
     # 요약 테이블 (8세트)
     rows = "".join(
