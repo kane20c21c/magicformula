@@ -121,6 +121,10 @@ korean_mkt_study/out/crash/
 korean_mkt_study/_cache_sector/
 # 2026-11-15 KRX Open API 응답 캐시 — 생성은 korean_mkt_study/kms_store.py (재생성 가능)
 korean_mkt_study/_cache_krx/
+# 2026-12-05~07 테느포트 연구 무렵 생긴 캐시·학습 로그 (재생성 가능, 2026-12-16 케인 — 추적 안 함)
+korean_mkt_study/_cache_dart/
+korean_mkt_study/_cache_ext/
+korean_mkt_study/catboost_info/
 
 # 2026-11-05 스윙 백테스트 데이터 11-04 연장본(111MB) — 생성은 korean_mkt_study/extend_data_1104.py (정본 data/ 는 그대로)
 korean_mkt_study/data_1104/*
