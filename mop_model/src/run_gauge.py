@@ -20,6 +20,12 @@ run_gauge.py — 15:10 잠정 섹터 오버나이트 게이지 (Kane 지시 2026
   - **정본 신호는 16:20 run_daily** — 데이 포트 매수 판단은 그쪽이 소유.
   - p 는 절대확률이 아니라 유니버스 내 상대 백분위 (0.5 = 시장 중앙).
 
+⚠ 2026-12-17 케인 — **유니버스 기준으로 학습·판정한다** (종전 와이드버스 전체).
+  스냅샷은 오늘의 유니버스 멤버만 받고, build_panel(day_universe=True, today=…) 로
+  19시 데이포트 v1 과 같은 멤버십(LLV ticker_groups 규칙)으로 거른다.
+  세트 종목이 유니버스 밖이면 그 종목은 빠지고 가중치는 남은 종목에 재분배된다
+  (JSON set_members_outside_universe 에 기록).
+
 사용:
   python3 run_gauge.py                     # 운영 (launchd 15:10)
   python3 run_gauge.py --no-notify         # 계산만 (테스트)
@@ -95,9 +101,22 @@ def gauge(today=None, use_ensemble=True, notify=True, save=True,
         return None
 
     # 1) 이력 로드 + 당일 행 제거 (재실행/장후 테스트 멱등성)
-    px, universe, names = _load_universe()
+    px, eligible, names = _load_universe()
     px = px[px.Date != np.datetime64(today)].copy()
-    print(f"[gauge] 이력 {len(px):,}행, 유니버스 {len(universe)}종목")
+
+    # 1-1) 오늘의 유니버스 (2026-12-17 케인 — 데이포트와 같은 유니버스로 학습·판정).
+    #      스냅샷 대상만 여기서 정한다. 행별 멤버십 정본은 아래 build_panel(day_universe=True).
+    from day_universe import status_table, ACTIVE_FROM
+    from gauge_core import members_on
+    S_univ, _ = status_table(px[px.Ticker.isin(eligible)])
+    universe = members_on(S_univ, eligible, today, ACTIVE_FROM)
+    print(f"[gauge] 이력 {len(px):,}행, 와이드버스 {len(eligible)} → 유니버스 {len(universe)}종목")
+    set_tickers = {str(t).zfill(6) for spec in gcfg.SECTOR_SETS.values() for t in spec}
+    outside = [{"ticker": t, "name": names.get(t, t)}
+               for t in sorted(set_tickers - set(universe))]
+    if outside:
+        print(f"[gauge] ⚠ 세트 종목 중 유니버스 밖 {len(outside)}종목 (집계 제외·가중치 재분배): "
+              + ", ".join(f"{o['name']}({o['ticker']})" for o in outside))
 
     # 2) 잠정 스냅샷
     price_time = datetime.now(KST).strftime("%H:%M")
@@ -137,7 +156,9 @@ def gauge(today=None, use_ensemble=True, notify=True, save=True,
           f"{time.time()-t0:.0f}초 경과)")
 
     # 4) 패널 → 피처 (인메모리)
-    panel = build_panel(px=allpx, save=False, day_universe=False)   # 섹터 게이지는 데이 유니버스 규칙과 무관 (2026-11-03)
+    # 2026-12-17 케인: 유니버스 기준 (종전 day_universe=False — 와이드버스 전체로 학습·판정했다).
+    #   19시 run_daily 와 같은 멤버십 → 횡단면 피처·y_rel 이 유니버스 안에서 계산된다.
+    panel = build_panel(px=allpx, save=False, day_universe=True, today=today)
     feat = build_features(panel_df=panel, save=False)
     cols = json.load(open(cfg.COLS_JSON))["CHAMPION"]
     lack = [c for c in cols if c not in feat.columns]
@@ -177,6 +198,8 @@ def gauge(today=None, use_ensemble=True, notify=True, save=True,
         "provisional": True,
         "price_time": price_time,
         "universe_count": int(len(score)),
+        "universe_rule": "day_universe (build_panel membership_mask — 19시 데이포트 v1 과 같은 멤버십, 2026-12-17~)",
+        "set_members_outside_universe": outside,
         "snapshot_missing": missing,
         "train_meta": meta,
         "sets": sets_out,

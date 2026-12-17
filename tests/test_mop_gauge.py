@@ -20,7 +20,7 @@ if str(_MOP_SRC) not in sys.path:
     sys.path.insert(0, str(_MOP_SRC))
 
 import gauge_config as gcfg          # noqa: E402
-from gauge_core import aggregate_sets  # noqa: E402
+from gauge_core import aggregate_sets, members_on  # noqa: E402
 from gauge_notify import build_gauge_email, build_gauge_push  # noqa: E402
 
 
@@ -268,3 +268,29 @@ class TestPlist:
         text = ET.tostring(root, encoding="unicode")
         assert "run_gauge.py" in text
         assert "<integer>15</integer>" in text and "<integer>10</integer>" in text
+
+
+# ════════════════════════════════════════════════════════
+# members_on — 15:10 스냅샷 대상 = 오늘의 유니버스 (2026-12-17 케인)
+# ════════════════════════════════════════════════════════
+class TestMembersOn:
+    def _S(self):
+        idx = pd.to_datetime(["2026-11-13", "2026-12-11"])
+        return pd.DataFrame({"000001": [True, True], "000002": [True, False],
+                             "000003": [False, True]}, index=idx)
+
+    def test_last_check_before_today(self):
+        """12/16 = 12/11 점검 상태. 점검 이력에 없는 종목(000004)은 멤버로 본다."""
+        got = members_on(self._S(), ["000001", "000002", "000003", "000004"], "2026-12-16")
+        assert got == ["000001", "000003", "000004"]
+
+    def test_check_day_uses_previous_state(self):
+        """점검일 당일(12/11)은 직전 점검(11/13) 상태 — membership_mask side='left' 와 같음."""
+        got = members_on(self._S(), ["000001", "000002", "000003"], "2026-12-11")
+        assert got == ["000001", "000002"]
+
+    def test_before_active_from_or_first_check_is_all(self):
+        tks = ["000002", "000001"]
+        assert members_on(self._S(), tks, "2026-12-16", active_from="2026-12-20") == ["000001", "000002"]
+        assert members_on(self._S(), tks, "2026-11-10") == ["000001", "000002"]
+        assert members_on(pd.DataFrame(), tks, "2026-12-16") == ["000001", "000002"]

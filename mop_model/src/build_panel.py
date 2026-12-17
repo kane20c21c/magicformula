@@ -62,7 +62,7 @@ def build_panel(px=None, save=True, day_universe=True, today=None):
 
     # 3-1) 데이포트 유니버스 규칙 (v1.2.2.5 — 케인 U7 확정 2026-11-03, 11-16 적용)
     #   LLV 멤버 ∩ 20일 평균 거래대금 ≥ 50억(만기 주 금요일 점검, 2회 연속 미달 편출). 학습·신호 같은 멤버십 → 횡단면 피처·y_rel 이
-    #   그 유니버스 안에서 계산된다. today(신호 기준일)가 ACTIVE_FROM 이전이면 거르지 않음. run_gauge(섹터 게이지)는 day_universe=False.
+    #   그 유니버스 안에서 계산된다. today(신호 기준일)가 ACTIVE_FROM 이전이면 거르지 않음. run_gauge(섹터 게이지)도 2026-12-17 부터 day_universe=True (케인).
     if day_universe:
         from day_universe import membership_mask
         ref = today if today is not None else px.Date.max()

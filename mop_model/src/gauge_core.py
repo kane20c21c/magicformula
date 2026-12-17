@@ -108,3 +108,27 @@ def aggregate_sets(by_ticker, mcap, sector_sets, names) -> list:
             "members": members,
         })
     return out
+
+
+def members_on(S, eligible, today, active_from=None) -> list:
+    """오늘의 유니버스 멤버 (2026-12-17 케인 — 게이지도 데이포트와 같은 유니버스로 학습·판정).
+
+    LLV ticker_groups.membership_mask 와 같은 규칙이다:
+      날짜 D 의 상태 = D 보다 앞선 마지막 점검일의 상태 (점검일 당일은 직전 상태).
+      첫 점검 전 · 점검 이력에 없는 종목 · active_from 이전 날짜는 멤버로 본다.
+    S: 점검일 × 종목 bool (day_universe.status_table 의 첫 반환값).
+    15:10 스냅샷 대상을 정하는 데만 쓴다 — 학습·판정 행의 멤버십은 build_panel(day_universe=True) 가 정본.
+    """
+    import pandas as pd
+
+    today = pd.Timestamp(today)
+    eligible = sorted(str(t).zfill(6) for t in eligible)
+    if active_from is not None and today < pd.Timestamp(active_from):
+        return eligible
+    if S is None or S.empty:
+        return eligible
+    prev = S[pd.to_datetime(S.index) < today]
+    if prev.empty:
+        return eligible
+    row = prev.iloc[-1]
+    return [t for t in eligible if t not in row.index or bool(row[t])]

@@ -59,7 +59,7 @@ XS/G1/G5 100개 피처가 `groupby("Date").rank(pct=True)` — 그날 유니버�
   - 적용: 점검 **다음 거래일부터** 다음 점검일까지 (`membership_mask`, 마스크는 과거 전 구간에도 적용 — 횡단면 피처가 같은 유니버스로 계산되게).
   - `ACTIVE_FROM = 2026-11-16` — 신호일이 그 전이면 거르지 않는다(v1.1.2.5 동작 그대로).
   - 관리 범위 260~310 (2026-11-14 유니버스 조정 — 종전 190~240, `day_universe.RANGE_MIN/MAX`) · 대분류 섹터당 5종목 이상(MIN_SECTOR_N — 미만이면 그 섹터 G1 피처 결측) · 시총 상하한 없음.
-- 적용 위치: `build_panel(today=...)` 3-1 단계(ETF·우선주 제외 다음). 섹터 게이지(`run_gauge.py`)는 `day_universe=False` — 게이지는 전 종목.
+- 적용 위치: `build_panel(today=...)` 3-1 단계(ETF·우선주 제외 다음). 섹터 게이지(`run_gauge.py`)도 **2026-12-17 부터 `day_universe=True`** (케인 — 종전 `False` 로 와이드버스 전체를 학습·판정해 19시 신호와 갈라졌다).
   화이트포트·그림자 v2 는 같은 features 를 쓰므로 함께 바뀐다(U7 워크포워드에서 화이트 차이 +0.01%p, t +0.29 확인).
 - **섹터 분류**: `src/classification.py` 가 LLV `ticker_classification.json` 위에 **`sector_overrides.json`(git 추적)** 을 덮어쓴다 —
   LLV 분류가 없는 17종목 + 바이오 세분화 15종목(케인 지정 2026-11-01). LLV 분류 파일은 git 밖이라 여기 둔다.
@@ -191,6 +191,10 @@ Kane 지정 섹터 세트별 갭1 상대 상승확률의 **지정 가중평균**
     090360 로보스타 · 160190 하이젠알앤엠 — LLV core/extend 명부와
     `ticker_classification.json` 양쪽 등재됐고, 예고대로 **코드 수정 없이 게이지에
     자동 반영**됐다 (2026-08-24 산출물 `snapshot_missing []`, 결손 0).
+- ⚠ **유니버스 기준 (2026-12-17 케인)** — 스냅샷은 오늘의 유니버스 멤버만(`gauge_core.members_on`, LLV
+  `ticker_groups` 규칙과 같음), 패널은 `build_panel(day_universe=True, today=…)`. 종전엔 와이드버스 전체(12/16 371종목)로
+  학습·판정해 11-16 이후 19시 v1 신호와 순위상관이 0.90 → 0.75 로 떨어졌고, 종목 편입마다 소요시간이 계단식으로 늘었다
+  (12/16 517초). 세트 종목이 유니버스 밖이면 집계에서 빠지고 가중치가 재분배된다 — JSON `set_members_outside_universe`.
 - **러너**: `src/run_gauge.py` — LLV `data_service.fetch_today_ohlcv_snapshot`(잠정
   스냅샷, sleep 0.25초) + `compute_indicators_frame`(지표 37컬럼 정본 재계산) →
   `build_panel(px=…, save=False)` → `build_features(panel_df=…, save=False)` →
