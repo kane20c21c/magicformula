@@ -38,7 +38,7 @@ from s0_universe_sector import load_prices, sector_map, OUT  # noqa: E402
 
 KB = (5, 10)
 KF = (5, 10)
-MIN_SEC = 2          # 작은 섹터 점검(s2b) 결과로 정한다 — 임시값
+MIN_SEC = 3          # s2b 점검: 실제 섹터 상관이 멤버 1~2 에서만 낮음(0.22~0.29), 커버리지 97.0% (2026-12-17)
 LIM = np.log(1.305)
 EPS = 1e-4
 
