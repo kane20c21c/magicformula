@@ -30,7 +30,7 @@ from gauge_notify import build_gauge_email, build_gauge_push  # noqa: E402
 class TestGaugeConfig:
     def test_9sets_70tickers(self):
         """8세트 44종목(07-30) → 10세트 62종목(08-12) → 10세트 75종목(08-15)
-        → 9세트 70종목(10-04)."""
+        → 9세트 70종목(10-04) → 9세트 70종목(12-17, 구성 교체)."""
         assert len(gcfg.SECTOR_SETS) == 9
         assert sum(len(v) for v in gcfg.SECTOR_SETS.values()) == 70
 
@@ -67,8 +67,16 @@ class TestGaugeConfig:
         assert "K_은행" not in gcfg.SECTOR_SETS
         assert "000500" in gcfg.SECTOR_SETS["T_전력기기"]          # 가온전선 재편입
         assert "062040" not in gcfg.SECTOR_SETS["T_전력기기"]      # 산일전기
-        for t in ("032820", "083650", "051600"):                   # 우리기술·비에이치아이·한전KPS
+        for t in ("083650", "051600"):                             # 비에이치아이·한전KPS
             assert t not in gcfg.SECTOR_SETS["T_원자력"]
+        # 2026-12-17 (케인 엑셀 _K) — 우리기술 재편입, 유니버스 밖·교체 종목 정리
+        assert "032820" in gcfg.SECTOR_SETS["T_원자력"]            # 우리기술 재편입
+        for s, t in (("K_반.핵심장비", "067310"), ("S_자소부장", "323280"),
+                     ("T_휴머노이드", "090360"), ("T_휴머노이드", "348340")):
+            assert t not in gcfg.SECTOR_SETS[s]                     # 하나마이크론·태성·로보스타·뉴로메카
+        for s, t in (("K_반.핵심장비", "031980"), ("S_자소부장", "078600"),
+                     ("T_휴머노이드", "437730")):
+            assert t in gcfg.SECTOR_SETS[s]                         # 피에스케이홀딩스·대주전자재료·삼현
         assert "375500" in gcfg.SECTOR_SETS["T_원자력"]            # DL이앤씨
         assert "443060" in gcfg.SECTOR_SETS["S_조선레"]            # HD현대마린솔루션
 
