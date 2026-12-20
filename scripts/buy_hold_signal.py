@@ -81,6 +81,7 @@ def build(asof=None) -> dict:
     counts = {g: sum(1 for it in items.values() if it["grade"] == g) for g in GRADE_ORDER}
     return {"version": DEFAULT.version, "as_of": day.strftime("%Y-%m-%d"), "generated_at": datetime.now().isoformat(timespec="seconds"),
             "window": DEFAULT.window, "universe": {"note": unote, "n": int(in_u.sum())}, "covered": covered,
+            "covered_tickers": sorted(C.columns[C.loc[day].notna()].tolist()),
             "flags_def": {k: {"name": v[0], "grade": v[1], "definition": v[2], "evidence": v[3]} for k, v in FLAGS.items()},
             "counts": counts, "items": dict(sorted(items.items(), key=lambda kv: (-GRADE_ORDER[kv[1]["grade"]], kv[0])))}
 
