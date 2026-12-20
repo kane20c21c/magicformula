@@ -100,6 +100,7 @@ def test_ops_script_on_llv_panel_if_present():
     sys.path.insert(0, str(ROOT / "scripts"))
     import buy_hold_signal as S
     out = S.build()
+    assert len(out["covered_tickers"]) == out["covered"]
     assert out["covered"] > 100 and set(out["counts"]) == {"보류(강)", "보류", "주의", "참고"}
     for it in list(out["items"].values())[:20]:
         assert it["flags"] and all(0 <= f["d"] < DEFAULT.window for f in it["flags"])

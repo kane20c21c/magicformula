@@ -27,6 +27,7 @@
 - 실행: 20:30 팩트 체인 2단계 `scripts/buy_hold_signal.py` (옛 황금률 확정판 자리) → `output/buy_hold/YYYYMMDD.json`.
 - 재료: LLV `panel.parquet` Close·High·Volume (최근 420거래일, ETF 제외). 순위 기준집합 = LLV 유니버스(점검일 기준, 그날 종가로 확정된 명단).
 - JSON: `items` 에 표식이 하나라도 있는 종목만 — `{grade, flags:[{code,name,grade,event_date,d,left}], values, name, in_universe}`. 없는 종목 = 표식 없음.
+- `covered_tickers` = 그날 종가가 있어 계산한 종목 (ETF 제외 와이드버스). 여기 없는 종목은 "계산 대상 밖" — "표식 없음" 과 다르다.
 - 소비자: SP 종합 선별기(열 + '매수 보류 종목' 섹션) · 테제 카드 배지·상세 · 다각도 분석 카드.
 - ⚠ 거래량은 LLV 통합(UN), 연구는 KRX 단독(J) — 동반 상승·조용한 상승만 영향(순위형). 연구 데이터로 운영 코드를 돌린 대조 `korean_mkt_study/golden_state/s34_ops_parity.py`:
   9개 표식 100% 일치, VOLRISE 99.53% · QUIET 99.38%.
