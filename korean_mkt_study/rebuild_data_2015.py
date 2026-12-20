@@ -231,7 +231,7 @@ def flow_day(day: pd.Timestamp) -> pd.DataFrame:
             cols.setdefault(inv, []).append(d["순매수거래대금"])
     df = pd.DataFrame({inv: pd.concat(v) for inv, v in cols.items()})
     df = df[~df.index.duplicated()]
-    out = pd.DataFrame({"개인": df["개인"], "기관": df["기관합계"], "외국인": df["외국인"] + df["기타외국인"], "기타법인": df["기타법인"]}).fillna(0).astype("int64")   # 투자자별 응답에 빠진 종목 = 순매수 0
+    out = pd.DataFrame({"개인": df["개인"], "기관": df["기관합계"], "외국인": df["외국인"].add(df["기타외국인"], fill_value=0), "기타법인": df["기타법인"]}).fillna(0).astype("int64")   # 투자자별 응답에 빠진 종목 = 순매수 0 (기타외국인 응답에 없는 종목도 외국인 값은 살린다 — 2026-12-20 수정: 종전엔 + 가 NaN 을 만들어 외국인이 0 이 됐다)
     out.index.name = "ticker"; out["date"] = day
     out = out.reset_index().set_index(["date", "ticker"]).sort_index()
     pd.to_pickle(out, f); return out
