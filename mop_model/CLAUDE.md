@@ -182,9 +182,29 @@ NXT 진입가 기준 재측정에는 분봉 수집이 필요하다
 
 ## 섹터 오버나이트 게이지 (15:10 잠정 — Kane 지시 2026-07-30)
 
-장 마감 전 **15:10 현재가를 임시 종가로 주입**해 챔피언 모델을 인메모리로 돌리고,
+장 마감 전 **15:10 현재가를 임시 종가로 주입**해 데이포트 모델을 인메모리로 돌리고,
 Kane 지정 섹터 세트별 갭1 상대 상승확률의 **지정 가중평균**을 15:15경
-메일+푸시(스윙 포트 방식)로 보고한다. **보고 전용 — 정본 신호는 16:20 run_daily.**
+메일+푸시(스윙 포트 방식)로 보고한다. **보고 전용 — 정본 신호는 19:10 `run_daily --variant v3`(유데이 UD1).**
+
+- ⚠ **모델 = v3 (2026-12-21 케인 — 종전 v1 CHAMPION 148).** 19:10 유데이 UD1 과 같은 피처(BG1MDpc 99)·같은 목표(y_rel)·
+  같은 앙상블. v3 의 오늘 행 재료 중 15:10 에 LLV 에 없는 것은 메모리에서만 채운다 (`run_close.py` UD4 와 같은 방식):
+  - YZ_20·60 = 15:10 스냅샷으로 다시 계산한 오늘 값 · 휴장 달력 = 오늘을 넣은 거래일 목록
+  - 시장 10 = **15:10 KIS 코스피200 지수**(`kis_fetcher.fetch_index_today`)를 오늘 잠정 행으로 얹어
+    ⑦·⑤·C2·관문·코스피 드라이브를 계산 (케인 (가)). 중형 TMI·브레드스 비율은 오늘 값이 없어 **상태를 전날대로 잇고**,
+    `m_breadth` 값은 **전날 값**으로 채운다 (케인 (가-1)). 공유 모듈엔 선택 인자만 더했다 —
+    `market_layer.load_inputs(k200_extra=)` · `features_v3.market_frame(k200_extra=, px_extra=, breadth_carry=)`,
+    기본값이면 종전과 같다 (12-18·11-20 실데이터 대조 동일).
+  - 코스피200 조회·판정이 실패하면 시장 10 전체를 **전날 값 그대로** 쓴다 — JSON `market_today.source` 에 표시.
+  - `m_rv18` 의 마지막 밤 갭은 스냅샷(유니버스만) 평균이라 19:10(와이드버스 전체 평균)과 조금 다르다.
+  - **m_breadth 대체 추적** (케인 "당분간" — `src/gauge_breadth_track.py`): 15:10 에 학습한 모델과 오늘 점수 행을
+    `output/gauge/track/<날짜>/` 에 남기고(모델 약 1MB, 추적을 마친 뒤 40일 보관), 다음 날 게이지가 시작할 때
+    그 날짜의 실제 브레드스(LLV 확정 → 없으면 잠정)로 `m_breadth` 를 바꾸고 — 브레드스 상태가 뒤집히면 ⑦·⑤ 도 —
+    **같은 모델로 다시 점수를 내** 세트별 가중확률 차이를 `output/gauge/breadth_track.csv` 에 쌓는다 (날짜 × 세트).
+    전날 결과 한 줄이 게이지 메일 아래에 붙는다. 추적 실패는 게이지를 막지 않는다.
+    끝낼 때: `run_gauge.py` 의 0) 추적 블록과 저장 블록을 빼면 된다.
+  - 실측 (2026-12-18 재현, 에어 — LLV 저장값을 15:10 스냅샷 대신, 그날 코스피200·브레드스는 가림): 앙상블 42초
+    (스냅샷 제외). 게이지 v3 vs 19:10 v3 신호 종목 순위상관 0.947 · 상위 10 겹침 8 · 세트 가중확률 상관 0.966
+    (같은 날 v1 게이지 0.930). 그날 m_breadth 전날 +0.0343 vs 확정 +0.0291 → 세트 차 0.0%p.
 
 - **세트 정의**: `src/gauge_config.py` (Kane 편집 파일 — **9세트 70종목(고유 62)**, 2026-12-17
   현재. 2026-07-30 8세트 44종목 → 08-12 10세트 62종목 → 08-15 개편 → 10-04 9세트 70종목 → 12-17 구성 교체).
@@ -212,7 +232,7 @@ Kane 지정 섹터 세트별 갭1 상대 상승확률의 **지정 가중평균**
 - **러너**: `src/run_gauge.py` — LLV `data_service.fetch_today_ohlcv_snapshot`(잠정
   스냅샷, sleep 0.25초) + `compute_indicators_frame`(지표 37컬럼 정본 재계산) →
   `build_panel(px=…, save=False)` → `build_features(panel_df=…, save=False)` →
-  챔피언 학습·스코어 → `gauge_core.aggregate_sets`(지정 가중평균, 순수 로직).
+  v3 피처(`features_v3.add_v3`) → 학습·스코어 → `gauge_core.aggregate_sets`(지정 가중평균, 순수 로직).
   **전부 인메모리 — panel/features/signals 운영 산출물 무오염.**
 - **산출물**: `output/gauge/gauge_YYYY-MM-DD.json` (+ `gauge_latest.json`),
   통지는 `src/gauge_notify.py` (paper_day notify 계약 — GMAIL_*/PUSHOVER_* 재사용)
@@ -224,7 +244,8 @@ Kane 지정 섹터 세트별 갭1 상대 상승확률의 **지정 가중평균**
   p 는 절대확률이 아니라 유니버스 내 상대 백분위 (0.5 = 시장 중앙)
 - **pandas 3 주의**: venv pandas 3.x 는 `groupby.apply` 가 그룹 컬럼(Ticker)을
   제외한다 — run_gauge 가 `_tk` 백업/복원으로 방어 (LLV 배치는 시스템 파이썬이라 무관)
-- 회귀 테스트: `MagicFormula/tests/test_mop_gauge.py` (집계·설정·통지·plist, 모킹)
+- 회귀 테스트: `MagicFormula/tests/test_mop_gauge.py` (집계·설정·통지·plist, 모킹) ·
+  `tests/test_mop_gauge_v3.py` (코스피200 잠정 행 · 브레드스 한 걸음 = judge · 저장 모델 재점수 · 메일 표기)
 
 ## launchd
 

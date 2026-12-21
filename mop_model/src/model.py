@@ -30,12 +30,14 @@ def _valid_split(train_df, frac=0.85):
 
 
 def fit_predict(train_df, score_df, cols, target="y_rel", use_ensemble=True,
-                return_meta=False):
+                return_meta=False, return_models=False):
     """
     train_df : 학습 데이터(라벨 확정 구간만; 호출자가 보장)
     score_df : 예측 대상
     반환      : score_df 인덱스에 정렬된 '앙상블 점수'(높을수록 매수후보 상위)
                 return_meta=True 이면 (점수, meta dict)
+                return_models=True 이면 끝에 학습한 모델 dict {"lgb", "cat"} 를 하나 더 돌려준다
+                (2026-12-21 — 섹터 게이지 m_breadth 대체 추적용. predict_models 로 다시 점수를 낸다)
     """
     tr = train_df.dropna(subset=[target])
     TRf, VAf = _valid_split(tr)
@@ -61,7 +63,7 @@ def fit_predict(train_df, score_df, cols, target="y_rel", use_ensemble=True,
 
     if not (use_ensemble and _HAS_CAT):
         s = pd.Series(p_lgb, index=score_df.index)
-        return (s, meta) if return_meta else s
+        return _ret(s, meta, {"lgb": m, "cat": None}, return_meta, return_models)
 
     # CatBoost
     cb = CatBoostClassifier(early_stopping_rounds=cfg.CAT_EARLY_STOP, **cfg.CAT_PARAMS)
@@ -78,4 +80,22 @@ def fit_predict(train_df, score_df, cols, target="y_rel", use_ensemble=True,
     r1 = pd.Series(p_lgb, index=score_df.index).rank(pct=True)
     r2 = pd.Series(p_cat, index=score_df.index).rank(pct=True)
     s = (r1 + r2) / 2.0
-    return (s, meta) if return_meta else s
+    return _ret(s, meta, {"lgb": m, "cat": cb}, return_meta, return_models)
+
+
+def _ret(s, meta, models, return_meta, return_models):
+    out = (s, meta) if return_meta else (s,)
+    if return_models:
+        out = out + (models,)
+    return out if len(out) > 1 else out[0]
+
+
+def predict_models(models, score_df, cols):
+    """fit_predict 와 같은 방식으로 점수를 다시 낸다 (LGBM 단독이면 확률, 앙상블이면 두 모델 순위 평균)."""
+    p_lgb = models["lgb"].predict_proba(score_df[cols])[:, 1]
+    if models.get("cat") is None:
+        return pd.Series(p_lgb, index=score_df.index)
+    p_cat = models["cat"].predict_proba(score_df[cols].fillna(cfg.CAT_NAN))[:, 1]
+    r1 = pd.Series(p_lgb, index=score_df.index).rank(pct=True)
+    r2 = pd.Series(p_cat, index=score_df.index).rank(pct=True)
+    return (r1 + r2) / 2.0

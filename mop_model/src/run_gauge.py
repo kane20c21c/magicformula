@@ -11,14 +11,24 @@ run_gauge.py — 15:10 잠정 섹터 오버나이트 게이지 (Kane 지시 2026
   2) KIS 잠정 스냅샷 (data_service.fetch_today_ohlcv_snapshot, ~195종목 ≈ 80초)
   3) LLV 지표 37컬럼 재계산 (data_service.compute_indicators_frame, ≈ 10초)
   4) build_panel(px=..., save=False) → build_features(panel_df=..., save=False)
-  5) 챔피언 학습(어제까지) → 당일 잠정 행 스코어 (run_daily 와 동일 로직, ≈ 70초)
+  5) v3 피처 → 학습(어제까지) → 당일 잠정 행 스코어 (run_daily --variant v3 와 같은 피처·목표·모델)
   6) 세트별 지정 가중평균 p → output/gauge/gauge_YYYY-MM-DD.json + 메일/푸시
 
 ⚠ 잠정치 한계 (설계 전제 — Kane 인지):
   - 15:10 가격은 동시호가(15:20~15:30) 미반영. 거래량도 당일 누적 중간값.
   - 모델은 확정 종가로 학습됐으므로 이 확률은 잠정 게이지다.
-  - **정본 신호는 16:20 run_daily** — 데이 포트 매수 판단은 그쪽이 소유.
+  - **정본 신호는 19:10 run_daily --variant v3** (유데이 UD1) — 매수 판단은 그쪽이 소유.
   - p 는 절대확률이 아니라 유니버스 내 상대 백분위 (0.5 = 시장 중앙).
+
+⚠ 2026-12-21 케인 — **데이포트 v3 모델(BG1MDpc 99, 19:10 유데이 UD1 과 같은 피처)로 점수를 낸다** (종전 v1 CHAMPION 148).
+  v3 의 오늘 행 재료 중 15:10 에 LLV 에 없는 것은 메모리에서만 채운다 (run_close.py UD4 와 같은 방식):
+    YZ_20·60      — 15:10 스냅샷으로 다시 계산한 오늘 값
+    휴장 달력 2   — 오늘을 넣은 거래일 목록
+    시장 10       — 15:10 KIS 코스피200 지수를 오늘 잠정 행으로 얹어 ⑦·⑤·C2·관문·코스피 드라이브 계산 (케인 (가)).
+                    중형 TMI 와 브레드스 비율은 오늘 값이 없어 상태를 전날대로 잇고,
+                    m_breadth 값은 전날 값으로 채운다 (케인 (가-1)) — 영향은 gauge_breadth_track 이 날마다 잰다.
+                    코스피200 조회가 실패하면 시장 10 전체를 전날 값 그대로 쓴다 (doc market_today.source 에 표시).
+    m_rv18        — 15:10 스냅샷의 오늘 시가로 어제 밤 갭까지 (스냅샷은 유니버스만 — 19:10 은 와이드버스 전체 평균)
 
 ⚠ 2026-12-17 케인 — **유니버스 기준으로 학습·판정한다** (종전 와이드버스 전체).
   스냅샷은 오늘의 유니버스 멤버만 받고, build_panel(day_universe=True, today=…) 로
@@ -90,6 +100,41 @@ def _load_universe():
     return px, tickers, names
 
 
+def _k200_now(today):
+    """15:10 KIS 코스피200 현재 지수 → [Date, Open, Close] 1행. 실패하면 None."""
+    try:
+        from stolab_data.kis_fetcher import fetch_index_today
+        k = fetch_index_today("KOSPI200")
+    except Exception as e:
+        print(f"[gauge] ⚠ 코스피200 조회 실패: {type(e).__name__}: {e}")
+        return None
+    if k is None or k.empty:
+        return None
+    o, c = _num(k.iloc[0].get("Open")), _num(k.iloc[0].get("Close"))
+    if not o or not c:
+        return None
+    return pd.DataFrame({"Date": [today], "Open": [o], "Close": [c]})
+
+
+def _market_today(F3, today, trow, k200=None):
+    """(시장 10 프레임, 출처 문구). 코스피200 잠정 행으로 오늘 판정 — 실패하면 전날 값을 오늘에 그대로."""
+    k200 = k200 if k200 is not None else _k200_now(today)
+    if k200 is not None:
+        try:
+            pxx = trow[["Date", "Ticker", "Name", "Open", "Close"]].assign(Date=today)
+            mk = F3.market_frame(today, k200_extra=k200, px_extra=pxx, breadth_carry=True)
+            if today in mk.index:
+                return mk, (f"KIS 코스피200 {k200.Close.iloc[0]:,.2f} 잠정 · "
+                            "브레드스·중형TMI 상태 전날 유지 · m_breadth 전날 값")
+        except Exception as e:
+            print(f"[gauge] ⚠ 오늘 시장 판정 실패 — 전날 값 사용: {type(e).__name__}: {e}")
+    from stolab_data.trading_calendar import get_recent_trading_days
+    prev = pd.Timestamp(get_recent_trading_days(today.date(), 1)[0])
+    mk = F3.market_frame(prev)
+    mk.loc[today] = mk.loc[prev]
+    return mk, f"시장 10 전날({prev.date()}) 값 그대로 (코스피200 15:10 조회·판정 실패)"
+
+
 def gauge(today=None, use_ensemble=True, notify=True, save=True,
           sleep_sec=None):
     t0 = time.time()
@@ -99,6 +144,15 @@ def gauge(today=None, use_ensemble=True, notify=True, save=True,
     if not is_trading_day(today.date()):
         print(f"[gauge] {today.date()} 휴장일 — 종료")
         return None
+
+    # 0) 지난 날짜의 m_breadth 대체 영향 추적 (2026-12-21 케인 — 실패해도 게이지는 계속)
+    track_prev = None
+    try:
+        import gauge_breadth_track as GBT
+        GBT.track_pending(before=today)
+        track_prev = GBT.last_summary(before=today)
+    except Exception as e:
+        print(f"[gauge] ⚠ m_breadth 추적 실패 (게이지는 계속): {type(e).__name__}: {e}")
 
     # 1) 이력 로드 + 당일 행 제거 (재실행/장후 테스트 멱등성)
     px, eligible, names = _load_universe()
@@ -160,10 +214,27 @@ def gauge(today=None, use_ensemble=True, notify=True, save=True,
     #   19시 run_daily 와 같은 멤버십 → 횡단면 피처·y_rel 이 유니버스 안에서 계산된다.
     panel = build_panel(px=allpx, save=False, day_universe=True, today=today)
     feat = build_features(panel_df=panel, save=False)
-    cols = json.load(open(cfg.COLS_JSON))["CHAMPION"]
-    lack = [c for c in cols if c not in feat.columns]
+
+    # 4-1) v3 피처 (2026-12-21 케인) — 오늘 행 재료는 메모리에서만 얹는다
+    import features_v3 as F3
+    trow = allpx[pd.to_datetime(allpx.Date) == np.datetime64(today)].copy()
+    trow["Ticker"] = trow.Ticker.astype(str).str.zfill(6)
+    yz = F3._llv_px(["Date", "Ticker"] + F3.YZ)
+    yz = pd.concat([yz[yz.Date < today], trow[["Date", "Ticker"] + F3.YZ].assign(Date=today)],
+                   ignore_index=True)
+    tdays = sorted(set(pd.to_datetime(px.Date.unique())) | {today})
+    cal = F3.calendar_frame(feat.Date.unique(), trading_days=tdays)
+    mk, market_src = _market_today(F3, today, trow)
+    d = F3.add_v3(feat, as_of=today, market=mk, yz=yz, cal=cal)
+    cols = F3.v3_cols(json.load(open(cfg.COLS_JSON)))
+    lack = [c for c in cols if c not in d.columns]
     if lack:
-        raise SystemExit(f"[gauge] 피처 누락 {lack[:5]} — cols.json 불일치")
+        raise SystemExit(f"[gauge] v3 피처 누락 {lack[:5]}")
+    feat = d
+    market_today = {"source": market_src,
+                    **{c: _num(mk.at[today, c]) if today in mk.index else None for c in F3.MCOL}}
+    print(f"[gauge] v3 피처 {len(cols)}개 · 시장 {market_src} "
+          f"({time.time()-t0:.0f}초 경과)")
 
     # 5) 학습(어제까지) + 당일 잠정 스코어
     days = np.sort(feat.Date.unique())
@@ -174,8 +245,8 @@ def gauge(today=None, use_ensemble=True, notify=True, save=True,
     score = feat[feat.Date == np.datetime64(today)].copy()
     if score.empty:
         raise SystemExit(f"[gauge] {today.date()} 스코어 행 없음")
-    scores, meta = fit_predict(train, score, cols, cfg.TARGET,
-                               use_ensemble, return_meta=True)
+    scores, meta, models = fit_predict(train, score, cols, cfg.TARGET,
+                                       use_ensemble, return_meta=True, return_models=True)
     score["p"] = scores.values
     score = score.sort_values("p", ascending=False).reset_index(drop=True)
     score["rank"] = np.arange(1, len(score) + 1)
@@ -190,15 +261,19 @@ def gauge(today=None, use_ensemble=True, notify=True, save=True,
                               gcfg.SECTOR_SETS, names)
 
     doc = {
-        "schema_version": "gauge-1.0",
+        "schema_version": "gauge-1.1",
         "strategy_id": "mop_sector_gauge",
-        "model_version": cfg.MODEL_VERSION,
+        "model_version": cfg.MODEL_VERSION + "+v3",
+        "variant": "v3",
+        "features": f"BG1MDpc {len(cols)} (19:10 유데이 UD1 과 같은 피처)",
+        "market_today": market_today,
+        "breadth_track_prev": track_prev,
         "as_of": str(today.date()),
         "generated_at": datetime.now(KST).isoformat(timespec="seconds"),
         "provisional": True,
         "price_time": price_time,
         "universe_count": int(len(score)),
-        "universe_rule": "day_universe (build_panel membership_mask — 19시 데이포트 v1 과 같은 멤버십, 2026-12-17~)",
+        "universe_rule": "day_universe (build_panel membership_mask — 19시 데이포트와 같은 멤버십, 2026-12-17~)",
         "set_members_outside_universe": outside,
         "snapshot_missing": missing,
         "train_meta": meta,
@@ -206,6 +281,14 @@ def gauge(today=None, use_ensemble=True, notify=True, save=True,
     }
 
     if save:
+        try:   # m_breadth 대체 추적용 저장 (실패해도 게이지는 계속)
+            import gauge_breadth_track as GBT
+            keep = ["Ticker", "Name", "rank", "Close", "is_halt", "p"] + cols
+            rows = score[[c for c in dict.fromkeys(keep) if c in score.columns]].copy()
+            rows["MarketCap"] = rows.Ticker.map(mcap).astype(float)
+            GBT.save_inputs(today, models, rows, cols, market_today)
+        except Exception as e:
+            print(f"[gauge] ⚠ 추적 저장 실패 (게이지는 계속): {type(e).__name__}: {e}")
         os.makedirs(GAUGE_DIR, exist_ok=True)
         out = os.path.join(GAUGE_DIR, f"gauge_{today.date()}.json")
         with open(out, "w", encoding="utf-8") as f:
@@ -219,7 +302,7 @@ def gauge(today=None, use_ensemble=True, notify=True, save=True,
     for s in sets_out:
         wp = f"{s['weighted_p']*100:.1f}%" if s["weighted_p"] is not None else "—"
         print(f"{s['name']:<12} 가중 {wp:>7}  ({s['n_scored']}/{s['n_members']}종목)")
-    print(f"\n소요 {meta['elapsed_sec']}초 / 학습 {meta.get('train_rows'):,}행 "
+    print(f"\n[v3] 소요 {meta['elapsed_sec']}초 / 학습 {meta.get('train_rows'):,}행 "
           f"/ 앙상블 {meta.get('ensemble')}")
 
     if notify:

@@ -65,13 +65,21 @@ def _llv_px(cols: list) -> pd.DataFrame:
     return px.drop_duplicates(["Date", "Ticker"], keep="last")
 
 
-def market_frame(as_of) -> pd.DataFrame:
-    """날짜 → 시장 10 (연구 e1.add_market_drive 와 같은 정의)."""
+def market_frame(as_of, k200_extra: pd.DataFrame | None = None, px_extra: pd.DataFrame | None = None,
+                 breadth_carry: bool = False) -> pd.DataFrame:
+    """날짜 → 시장 10 (연구 e1.add_market_drive 와 같은 정의).
+
+    선택 인자 (2026-12-21 케인 — 15:10 섹터 게이지 v3). 기본값이면 종전 동작과 같다:
+      k200_extra    [Date, Open, Close] — LLV 에 아직 없는 코스피 200 잠정 행 (판정·코스피 드라이브에 쓴다)
+      px_extra      [Date, Ticker, Name, Open, Close] — LLV 에 아직 없는 종목 잠정 행 (m_rv18 의 마지막 밤 갭)
+      breadth_carry as_of 의 m_breadth 가 비면 직전 값으로 채운다 (그날 브레드스 비율이 아직 없을 때).
+                    ⑦·⑤ 의 브레드스 상태는 이 인자와 무관하게 judge 가 전날 상태를 이어 쓴다.
+    """
     if str(_MF_ROOT) not in sys.path:
         sys.path.insert(0, str(_MF_ROOT))
     from market_layer import judge
     from market_layer.inputs import load_inputs
-    inp = load_inputs(str(pd.Timestamp(as_of).date()))
+    inp = load_inputs(str(pd.Timestamp(as_of).date()), k200_extra=k200_extra)
     J = judge(inp.k_open, inp.k_close, inp.tmi, inp.ratio)
     bv_start = J.breadth_value.dropna().index.min()
     mk = pd.DataFrame(index=J.index)
@@ -80,6 +88,10 @@ def market_frame(as_of) -> pd.DataFrame:
     if pd.notna(bv_start):
         mk.loc[mk.index < bv_start, ["m_p7", "m_p5", "m_breadth"]] = np.nan
     PP = _llv_px(["Date", "Ticker", "Name", "Open", "Close"])
+    if px_extra is not None and len(px_extra):
+        x = px_extra.reindex(columns=["Date", "Ticker", "Name", "Open", "Close"]).copy()
+        x["Date"] = pd.to_datetime(x.Date); x["Ticker"] = x.Ticker.astype(str).str.zfill(6)
+        PP = pd.concat([PP, x], ignore_index=True).drop_duplicates(["Date", "Ticker"], keep="first")   # LLV 값 우선
     nm = PP.groupby("Ticker").Name.last().fillna("")
     ex = {"102110", "252650"} | set(nm[nm.astype(str).str.endswith(("우", "우B", "우C"))].index)
     PP = PP[~PP.Ticker.isin(ex)]
@@ -88,9 +100,19 @@ def market_frame(as_of) -> pd.DataFrame:
     mkt = (O.shift(-1) / C - 1).mean(axis=1)
     mk["m_rv18"] = mkt.rolling(18, min_periods=18).std().shift(1).reindex(mk.index)
     k = pd.read_parquet(os.path.join(cfg.LLV_PATH, "data", "ohlcv", "tickers", "KOSPI200.parquet"), columns=["Date", "Open", "Close"])
-    k["Date"] = pd.to_datetime(k.Date); k = k.sort_values("Date").reset_index(drop=True); k["key"] = "K"
+    k["Date"] = pd.to_datetime(k.Date)
+    if k200_extra is not None and len(k200_extra):
+        x = k200_extra[["Date", "Open", "Close"]].copy(); x["Date"] = pd.to_datetime(x.Date)
+        k = pd.concat([k, x[~x.Date.isin(k.Date)]], ignore_index=True)
+    k = k.sort_values("Date").reset_index(drop=True); k["key"] = "K"
     kd = drive_cols(k, "key"); kd.index = k.Date; kd.columns = ["m_drv_" + c for c in kd.columns]
     mk = mk.join(kd)
+    day = pd.Timestamp(as_of)
+    if breadth_carry and day in mk.index and pd.isna(mk.at[day, "m_breadth"]):
+        prev = mk.loc[mk.index < day, "m_breadth"].dropna()
+        if len(prev):
+            mk.at[day, "m_breadth"] = prev.iloc[-1]
+            print(f"[v3] {day.date()} m_breadth 비어 있음 → 직전({prev.index[-1].date()}) 값 {prev.iloc[-1]:+.4f} 사용")
     print(f"[v3] 시장 판정 {inp.source} · 마지막 {J.index.max().date()}")
     return mk
 

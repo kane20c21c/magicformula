@@ -253,7 +253,7 @@ class TestNotifyBuilders:
         # 미스코어 종목 경고 표기
         assert "우리금융지주" in html
         # 잠정 고지 + 정본 안내
-        assert "16:20" in html
+        assert "19:10" in html          # 정본 신호 안내 (2026-12-21 v3 전환 — 종전 16:20)
 
     def test_push_content(self):
         title, msg = build_gauge_push(_doc())
