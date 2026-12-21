@@ -108,11 +108,15 @@ def market_frame(as_of, k200_extra: pd.DataFrame | None = None, px_extra: pd.Dat
     kd = drive_cols(k, "key"); kd.index = k.Date; kd.columns = ["m_drv_" + c for c in kd.columns]
     mk = mk.join(kd)
     day = pd.Timestamp(as_of)
+    carried = None
     if breadth_carry and day in mk.index and pd.isna(mk.at[day, "m_breadth"]):
         prev = mk.loc[mk.index < day, "m_breadth"].dropna()
         if len(prev):
             mk.at[day, "m_breadth"] = prev.iloc[-1]
-            print(f"[v3] {day.date()} m_breadth 비어 있음 → 직전({prev.index[-1].date()}) 값 {prev.iloc[-1]:+.4f} 사용")
+            carried = str(prev.index[-1].date())
+            print(f"[v3] {day.date()} m_breadth 비어 있음 → 직전({carried}) 값 {prev.iloc[-1]:+.4f} 사용")
+    mk.attrs["inputs_source"] = dict(inp.source)          # 판정일 재료의 실제 출처 (호출자가 표시용으로 읽는다)
+    mk.attrs["breadth_carried_from"] = carried            # m_breadth 를 전날 값으로 채웠으면 그 날짜, 아니면 None
     print(f"[v3] 시장 판정 {inp.source} · 마지막 {J.index.max().date()}")
     return mk
 
