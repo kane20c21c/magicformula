@@ -169,8 +169,8 @@ NXT 진입가 기준 재측정에는 분봉 수집이 필요하다
 
 ## 유데이 UD4 신호 — v3 를 15:3x 정규장 재료로 (2026-12-21 케인)
 
-- 러너 `src/run_close.py` (15:38). 모델·피처(BG1MDpc 99)·유니버스는 19:10 `run_daily --variant v3` 와 같다. **오늘 행 재료만** 다르다:
-  가격 = LLV 15:33 스냅샷 reg/J(정규장 종가) · 거래량 = reg/UN · 당일 수급 = LLV 15:35 `close_supply` · 시장 층 = LLV KOSPI200 오늘 행(15:35)·브레드스 잠정(15:35).
+- 러너 `src/run_close.py` (15:39). 모델·피처(BG1MDpc 99)·유니버스는 19:10 `run_daily --variant v3` 와 같다. **오늘 행 재료만** 다르다:
+  가격 = LLV 15:33 스냅샷 reg/J(정규장 종가) · 거래량 = reg/UN · 당일 수급 = LLV 15:37 `close_supply` · 시장 층 = LLV KOSPI200 오늘 행(15:37)·브레드스 잠정(15:37).
 - 과거 이력은 LLV 저장값 그대로(학습 = run_daily 와 같다). 오늘 행만 `compute_indicators_frame` 으로 지표를 낸다.
   v3 의 시장·YZ 피처는 `features_v3._llv_px` 로 LLV 를 직접 읽으므로, 실행 중에만 그 함수에 오늘 행을 얹는다 (19:10 에는 LLV 에 오늘 행이 이미 있다).
 - 당일 수급이 80% 미만이면 **신호를 내지 않는다** (exit 1) — 수급 없는 v3 는 선정이 절반 바뀌고 성과가 크게 나빴다 (SP reports/uday_tune Q4, 63일 누적 ▼1.8% → ▼14.3%).
@@ -231,7 +231,7 @@ Kane 지정 섹터 세트별 갭1 상대 상승확률의 **지정 가중평균**
 | `com.kane.magicformula-mop-signal` | 매일 16:20 | `src/run_daily.py --rebuild` |
 | (체인 9단계 `magicformula-white-signal`) | 평일 19:00 체인, 2단계 직후 | `src/run_daily.py --target y_intra` (features 재사용) |
 | `com.kane.magicformula-mop-gauge` | 매일 15:10 | `src/run_gauge.py` (휴장일 자체 판정 종료) |
-| `com.kane.magicformula-uday-close-signal` | 매일 15:38 | `src/run_close.py` — 유데이 UD4 신호 (v3 · 15:3x 정규장 재료 → `output/signals_v3_close`, 2026-12-21) |
+| `com.kane.magicformula-uday-close-signal` | 매일 15:39 | `src/run_close.py` — 유데이 UD4 신호 (v3 · 15:3x 정규장 재료 → `output/signals_v3_close`, 2026-12-21) |
 
 정본 plist 는 `configs/launchd/` — 운영본은 `~/Library/LaunchAgents/` 로 symlink.
 LLV 16:00 kis_update 종가 배치 이후 20분 여유. 등록은 Kane 수동.
