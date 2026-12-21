@@ -16,14 +16,15 @@
 LLV (무수정)            → core/extend/ticker_classification.json 공급
    ↓ 읽기만
 MagicFormula/mop_model  → panel · features · 매일 재학습 · 전 종목 순위  ★여기
-   ↓ output/signals/signal_YYYY-MM-DD.json
-StockPortfolio /day     → 데이 포트 가상계좌 (17:00 NXT 매수 + 당일고점 −1% 손절, 2026-07-30 −2%→−1%)
+   ↓ output/signals_v2/signal_YYYY-MM-DD.json   (2026-12-22~ 운영 = v2. output/signals = 직전 v1, 그림자용)
+StockPortfolio /day     → 데이 포트 가상계좌 (19:20 애프터마켓 매수 → 익일 09:05 시가 전량, v2.2.2.5)
 ```
 
 ## 모델
 
 - **LightGBM + CatBoost 앙상블** — 두 예측확률을 날짜별 백분위로 바꿔 평균
-- **148피처** = BASE 48 + XS 45(전체 백분위) + G1 45(대섹터) + G5 10(소섹터)
+- **운영 146피처 (v2 = CHAMPION_V2, 2026-12-22 케인)** = 아래 148 − `wy_label`·`wy_phase`·`vol_idx` 3종 + 인과 `vol_idx_c` 3종
+- 직전 v1 148피처 = BASE 48 + XS 45(전체 백분위) + G1 45(대섹터) + G5 10(소섹터) — ⚠ **사후 값 포함, 운영 금지** (그림자 R5~R8 · 화이트포트가 아직 쓴다)
 - **상대타깃** `y_rel = (Gap_T1 > 그날 중앙값)`. `Gap_T1 = 익일시가/당일종가 − 1`
 - **워크포워드** — 매일 "라벨 확정된 전 데이터"로 **처음부터 재학습**.
   warm-start 가 아니므로 **누적 저장할 모델 상태가 없다.** 남기는 건 그날의 순위와 학습 메타뿐.
@@ -49,7 +50,7 @@ XS/G1/G5 100개 피처가 `groupby("Date").rank(pct=True)` — 그날 유니버�
 정의 정본 = `src/features_v3.py` — cols.json·features.parquet 에는 없고 신호 때 메모리에서 붙인다(운영 v1·v2 무접촉).
 ⚠ 시장 10 은 `market_layer.judge` 를 신호 시점 자료(그날 브레드스 = 한국투자 잠정)로 계산한다. 테스트 `tests/test_mop_v3_variant.py`.
 
-## 데이 유니버스 규칙 — v1.2.2.5 (케인 U7 확정 2026-11-03 · 11-16 적용)
+## 데이 유니버스 규칙 — v1.2.2.5 에서 도입, v2.2.2.5 그대로 (케인 U7 확정 2026-11-03 · 11-16 적용)
 
 - 용어 (2026-11-14 케인): 이 '데이 유니버스'를 대화·문서에서는 **유니버스**라 부르고, 그 모집단 'LLV 멤버' 는 **와이드버스**다 (`StoLab/CLAUDE.md` '공용 용어 — 종목군 3층'). 코드 이름은 그대로.
 - **데이 유니버스(= 유니버스) = LLV 멤버(와이드버스, 케인 편입) ∩ 20일 평균 거래대금 ≥ 50억** (`src/day_universe.py`, `RULE_ID`).
@@ -73,8 +74,8 @@ XS/G1/G5 100개 피처가 `groupby("Date").rank(pct=True)` — 그날 유니버�
 pip3 install -r requirements.txt
 
 cd src
-python3 run_daily.py --rebuild        # 운영 (panel→features→학습→신호). 실측 약 90초
-python3 run_daily.py                  # 기존 features 로 신호만
+python3 run_daily.py --rebuild --variant v2   # 운영 (panel→features→학습→신호) → output/signals_v2
+python3 run_daily.py                  # 직전 v1 신호만 (그림자용) → output/signals
 python3 run_daily.py --date 2026-07-24
 python3 run_daily.py --target y_intra  # 화이트 포트 신호 (2026-09-15) → output/signals_white/. 데이 포트 경로 불변
 python3 walkforward.py --start 2026-07-01 --end 2026-07-24   # 검증용 백테스트
@@ -84,7 +85,7 @@ python3 walkforward.py --start 2026-07-01 --end 2026-07-24   # 검증용 백테�
 
 ## 산출물
 
-`output/signals/signal_YYYY-MM-DD.json` (+ `signal_latest.json`)
+`output/signals_v2/signal_YYYY-MM-DD.json` (+ `signal_latest.json`) — 운영 (2026-12-22~). `output/signals/` = 직전 v1
 — 화이트 포트(`--target y_intra`)는 `output/signals_white/` 에 같은 스키마로 (`strategy_id` white_ml_top10,
 `model_version` intra_plus-v1, `target` 필드 추가, top_k 10, 153피처). 타깃·5피처 정의 = `src/intra.py`
 (사전 등록 실험 `experiments/intraday_eval.py` 와 동일 — `tests/test_intra_signal.py` 가 보증).

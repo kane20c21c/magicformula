@@ -140,6 +140,13 @@ class TestRunDailyVariant:
         assert p["strategy_id"] == cfg.STRATEGY_ID + "_v2" and p["model_version"].endswith("+v2")
         assert p["top_k"] == cfg.TOP_K
 
+    def test_v2_is_live_port_version(self):
+        """2026-12-22 운영 = v2 (2.2.2.5). 직전 v1 데이 신호만 옛 버전을 찍는다."""
+        rd = pytest.importorskip("run_daily")
+        assert cfg.DAY_PORT_VERSION == "2.2.2.5"
+        assert rd.port_version(cfg.TARGET, "v2") == "2.2.2.5" and rd.port_version(cfg.TARGET, "v1") == "1.2.2.5"
+        assert "운영" in rd.resolve_profile(variant="v2")["name"] and "직전" in rd.resolve_profile()["name"]
+
     def test_v2_rejects_white_target(self):
         rd = pytest.importorskip("run_daily")
         with pytest.raises(SystemExit):

@@ -18,7 +18,7 @@ run_daily.py — 운영: 오늘의 매수 신호 생성 → 신호 JSON 산출
   차순위로 충원해야 하기 때문 (Kane 확정 2026-07-27).
 
 사용:
-  python3 run_daily.py --rebuild          # 운영 (데이터 재생성 포함)
+  python3 run_daily.py --rebuild --variant v2   # 운영 (데이터 재생성 포함, 2026-12-22~)
   python3 run_daily.py                    # 기존 features 로 신호만
   python3 run_daily.py --date 2026-07-24
   python3 run_daily.py --lgbm-only        # 속도(단독)
@@ -27,10 +27,14 @@ run_daily.py — 운영: 오늘의 매수 신호 생성 → 신호 JSON 산출
 ★ 데이 유니버스 v1.2.2.5 (U7, 2026-11-16~): --rebuild 의 build_panel(today) 가 day_universe 규칙
   (LLV 멤버 ∩ 20일 평균 거래대금 50억, 2회 연속 미달 편출)으로 종목을 거른다. 신호일 < 11-16 이면 거르지 않음.
 
-★ 그림자 v2(--variant v2, 2026-10-29 Kane 승인 — WP9 (가)): 데이포트 타깃 그대로, 피처만
+★ 운영 v2(--variant v2 — 2026-10-29 그림자로 시작, **2026-12-22 케인 운영 전환**): 데이포트 타깃 그대로, 피처만
   cols.json 의 CHAMPION_V2(146 = wy 2개 제거 + vol_idx 3종 인과 치환)로 학습해
-  output/signals_v2 에만 쓴다. 운영 output/signals 는 건드리지 않는다. 데이 그림자 R9 가 읽는다.
-  python3 run_daily.py --variant v2      # (features 는 앞선 운영 --rebuild 가 만든 것을 재사용)
+  output/signals_v2 에만 쓴다. SP 데이포트(v2.2.2.5)·그림자 R9·UD0·UD0_1 이 읽는다.
+  python3 run_daily.py --rebuild --variant v2      # 저녁 체인 2단계 (panel·features 재생성 포함)
+
+★ 직전 v1(옵션 없음 = --variant v1, CHAMPION 148): 2026-12-22 부터 그림자(R5~R8) 전용 — 저녁 체인 11단계(맨 끝, 실패 WARN).
+  사후 값(wy_phase·wy_label·vol_idx)이 들어 있어 운영에 쓰지 않는다. R5~R8 판정(60거래일)이 끝나면 생산을 멈춘다.
+  ⚠ 기본값을 v1 로 두는 이유: 화이트포트(--target y_intra)가 variant v1 프로필을 쓴다.
 
 ★ 그림자 v3(--variant v3, 2026-11-17 케인 — 데이포트 2.0 후보 BG1MDpc 99): 정리 BASE 41 + 대섹터 순위 41 + 시장 10 + 요일 + 휴장 달력 2
   + 종목 드라이브 4. cols.json 에 없고 features_v3.add_v3 가 신호 때 메모리에서 붙인다. output/signals_v3 에만 쓴다. 데이 그림자 R11.
@@ -42,7 +46,7 @@ run_daily.py — 운영: 오늘의 매수 신호 생성 → 신호 JSON 산출
 
 ★ 화이트포트(--target y_intra): 같은 features.parquet 에 intra.py 의 타깃·5피처를 얹어
   "익일 시가→종가가 그날 중앙값보다 큰가" 를 학습한다. 신호는 별도 디렉터리에만 쓴다 —
-  데이포트 경로(output/signals)·기본 동작은 옵션을 안 주면 전과 같다.
+  데이포트 경로(output/signals_v2 · 직전 v1 output/signals)는 건드리지 않는다.
 """
 import argparse, json, os, time
 from datetime import datetime, timezone, timedelta
@@ -76,7 +80,7 @@ PROFILES = {
 }
 
 
-# 피처 변형 — v1 = 운영 CHAMPION(148). v2 = 그림자(146), 데이포트 타깃 전용.
+# 피처 변형 — v2 = **운영** CHAMPION_V2(146, 2026-12-22~) · v1 = 직전 CHAMPION(148, 그림자용). v2 이상은 데이포트 타깃 전용.
 # v3 = 데이포트 2.0 후보 BG1MDpc(99, 2026-11-17 케인 — 요일 + 휴장 달력 2) — cols.json 에 없고 features_v3 가 신호 때 메모리에서 붙인다.
 V3_KEY = "BG1MDpc"
 VARIANTS = {"v1": "CHAMPION", "v2": "CHAMPION_V2", "v3": V3_KEY, "v4": V3_KEY}
@@ -97,11 +101,18 @@ def resolve_profile(target=None, variant="v1"):
     if variant != "v1":
         if target != cfg.TARGET:
             raise SystemExit(f"--variant {variant} 는 데이포트 타깃({cfg.TARGET}) 전용")
-        prof.update(name=prof["name"] + f" (그림자 {variant})",
+        prof.update(name=prof["name"] + (" (운영 v2)" if variant == "v2" else f" (그림자 {variant})"),
                     strategy_id=prof["strategy_id"] + f"_{variant}",
                     model_version=prof["model_version"] + f"+{variant}",
                     signal_dir=prof["signal_dir"] + f"_{variant}")
+    elif target == cfg.TARGET:
+        prof["name"] += " (직전 v1 — 그림자용)"
     return prof
+
+
+def port_version(target, variant):
+    """신호 JSON 의 port_version — 직전 모델 v1 데이 신호만 옛 버전, 나머지는 운영 데이포트 버전."""
+    return cfg.DAY_PORT_VERSION_V1 if (target == cfg.TARGET and variant == "v1") else cfg.DAY_PORT_VERSION
 
 
 def signal(today=None, use_ensemble=True, target=None, top_k=None,
@@ -176,7 +187,7 @@ def signal(today=None, use_ensemble=True, target=None, top_k=None,
         "generated_at": datetime.now(KST).isoformat(timespec="seconds"),
         "top_k": int(top_k),
         "universe_count": int(len(ranking)),
-        "port_version": cfg.DAY_PORT_VERSION,
+        "port_version": port_version(target, prof["variant"]),
         "universe_rule": DU.RULE_ID if str(today.date()) >= DU.ACTIVE_FROM else "LLV 멤버 전체 (규칙 적용 전)",
         "train_meta": meta,
         "ranking": ranking,
@@ -212,7 +223,7 @@ if __name__ == "__main__":
     ap.add_argument("--target", default=None, help="y_rel(기본, 데이포트) | y_intra(화이트포트)")
     ap.add_argument("--signal-dir", default=None, help="신호 JSON 디렉터리 (기본: 타깃별 프로필)")
     ap.add_argument("--variant", default="v1", choices=sorted(VARIANTS),
-                    help="v1 = 운영 CHAMPION(기본) | v2 = 그림자 CHAMPION_V2 → output/signals_v2 | v3 = 2.0 후보 BG1MDpc(99) → output/signals_v3 | v4 = v3 피처 + 목표 상위 10%% (A3) → output/signals_v4")
+                    help="v1 = 직전 CHAMPION(기본값, 그림자용) | v2 = 운영 CHAMPION_V2 → output/signals_v2 | v3 = 2.0 후보 BG1MDpc(99) → output/signals_v3 | v4 = v3 피처 + 목표 상위 10%% (A3) → output/signals_v4")
     a = ap.parse_args()
 
     # 날짜 미지정(정규 배치)일 때만 휴장일 체크 — --date 지정은 테스트/재실행용이므로 통과
