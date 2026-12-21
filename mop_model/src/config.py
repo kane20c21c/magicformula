@@ -68,7 +68,9 @@ TOP_K = 5                 # 상위 K종목이 1순위 매수 후보
 STRATEGY_ID = "mop_ml_top5"
 MODEL_VERSION = "experiment3-ensemble-v1"
 # 데이포트 버전 (모델.유니버스.진입.청산) — 2026-11-03 케인 U7: 유니버스 2번째(거래대금 50억 규칙 · 섹터 덮어쓰기) → 1.2.2.5 (11-16 적용)
-DAY_PORT_VERSION = "1.2.2.5"
+#   2026-12-22 케인: 모델 v1(CHAMPION 148 — 사후 값 wy_phase·wy_label·vol_idx 포함) 퇴역 → 운영 = v2(CHAMPION_V2 146) → 2.2.2.5
+DAY_PORT_VERSION = "2.2.2.5"
+DAY_PORT_VERSION_V1 = "1.2.2.5"   # 직전 모델 v1 신호(그림자 R5~R8 용)에 찍는 버전 — 운영 버전과 섞이지 않게
 SCHEMA_VERSION = "1.0"
 
 # ⚠ 소비자(StockPortfolio paper_mop)는 ranking 전체를 받아 NXT 미거래 종목을

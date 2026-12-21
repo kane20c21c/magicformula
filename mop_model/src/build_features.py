@@ -10,11 +10,11 @@ build_features.py — panel.parquet → 피처(features.parquet)
 
 모든 횡단면(XS/G1/G5)은 날짜 t 안에서만 계산 → 미래참조 없음.
 
-그림자 v2 (2026-10-29 Kane 승인 — WP9 (가)) = CHAMPION_V2 146개:
+v2 (2026-10-29 그림자 → **2026-12-22 케인 운영 전환**) = CHAMPION_V2 146개:
   CHAMPION 에서 wy_phase·wy_label 제거(WP9-1: Viterbi 전구간 라벨 = 미래 정보) +
   vol_idx·xs_vol_idx·s1_vol_idx 를 인과 버전 vol_idx_c·xs_vol_idx_c·s1_vol_idx_c 로 치환(WP9-2).
-  ★ CHAMPION(운영 148)·BASE/XS/G1/G5 목록은 그대로다 — v2 컬럼은 따로 붙고 cols.json 의
-    V2_EXTRA·CHAMPION_V2 키로만 노출된다. 운영 신호는 run_daily --variant v2 를 줄 때만 영향.
+  ★ CHAMPION(직전 v1 148 · 화이트포트가 아직 쓴다)·BASE/XS/G1/G5 목록은 그대로다 — v2 컬럼은 따로 붙고 cols.json 의
+    V2_EXTRA·CHAMPION_V2 키로 노출된다. 운영 신호 = run_daily --variant v2.
 
 ⚠ 이 횡단면 백분위가 LLV 로 이관될 수 없는 이유:
   종목이 하나 추가/제외되면 과거 전 구간의 값이 바뀐다 → LLV parquet 의
@@ -130,7 +130,7 @@ def build_features(panel_path=None, panel_df=None, save=True):
                    "V2_EXTRA":V2_EXTRA,"CHAMPION_V2":CHAMPION_V2},
                   open(cfg.COLS_JSON,"w"), ensure_ascii=False, indent=1)
     print(f"[features] {len(d):,}행 | BASE {len(BASE)} + XS {len(XS)} + G1 {len(G1)} + G5 {len(G5)} = {len(CHAMPION)}"
-          f" | 그림자 v2 {len(CHAMPION_V2)}"
+          f" | 운영 v2 {len(CHAMPION_V2)}"
           + (f" → {cfg.FEATURES}" if save else " (인메모리)"))
     return d
 
