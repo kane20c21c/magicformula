@@ -8,13 +8,13 @@ SP 유데이 그림자 UD4 가 읽는다 (게이트 없음). 근거: SP reports/
 19:10 run_daily --variant v3 와 같은 모델·같은 피처(BG1MDpc 99)·같은 유니버스(day_universe) — 다른 것은 오늘 행 재료뿐:
   가격 OHLC  = 15:33 애프터 스냅샷 reg/J (= KRX 공식 정규장 종가)   ← 19:10 은 애프터 진행 중 가격이 섞인 KIS 일봉
   거래량·대금 = 15:33 reg/UN (정규장까지)                              ← 19:10 은 19:00 까지 누적
-  당일 수급   = 15:35 LLV close_supply (정규장 순매수 금액)            ← 19:10 과 같은 값
-  시장 층     = LLV KOSPI200 오늘 행(15:35 upsert) · 브레드스 잠정치(15:35) · TMI 전날 — 19:10 과 같은 원천
+  당일 수급   = 15:37 LLV close_supply (정규장 순매수 금액)            ← 19:10 과 같은 값
+  시장 층     = LLV KOSPI200 오늘 행(15:37 upsert) · 브레드스 잠정치(15:37) · TMI 전날 — 19:10 과 같은 원천
 과거 이력은 LLV 저장값 그대로 (학습 데이터 = run_daily 와 같다). 오늘 행의 지표만 LLV 공식(compute_indicators_frame)으로 계산한다.
 운영 산출물(build/·output/signals*)은 건드리지 않는다 — output/signals_v3_close 에만 쓴다.
 
 사용:
-  python3 run_close.py                          # 운영 (launchd 15:38 — LLV 15:35 수급 파일을 최대 5분 기다린다)
+  python3 run_close.py                          # 운영 (launchd 15:39 — LLV 15:37 수급 파일을 최대 6분 기다린다)
   python3 run_close.py --date 2026-12-18 --snapshot <스냅샷.parquet> --supply-from-panel --no-wait --signal-dir /tmp/x
                                                 # 과거 날짜 재현 (수급 = 패널 저장값)
 """
@@ -85,7 +85,7 @@ def today_rows(px_hist, today, snapshot=None, supply_from_panel=False, wait_sec=
         bar[c] = bar.Ticker.map(sup[c]) if c in sup.columns else np.nan
     cover = float(bar[SUPPLY].notna().any(axis=1).mean())
     meta = {"bar_n": int(len(bar)), "eligible_n": len(eligible), "supply_cover": round(cover, 4),
-            "supply_source": "panel(재현)" if supply_from_panel else "LLV close_supply 15:35"}
+            "supply_source": "panel(재현)" if supply_from_panel else "LLV close_supply 15:37"}
     if cover < MIN_SUPPLY_COVER:
         raise SystemExit(f"[close] 당일 수급 {cover*100:.1f}% — 기준 {MIN_SUPPLY_COVER*100:.0f}% 미만, 중단 (수급 없는 신호는 내지 않는다)")
     return bar[PX_BASE], meta
@@ -189,7 +189,7 @@ def main():
     ap.add_argument("--no-wait", action="store_true", help="LLV 수급 파일을 기다리지 않음")
     a = ap.parse_args()
     close_signal(a.date, use_ensemble=not a.lgbm_only, save=not a.no_save, signal_dir=a.signal_dir,
-                 snapshot=a.snapshot, supply_from_panel=a.supply_from_panel, wait_sec=0 if a.no_wait else 300)
+                 snapshot=a.snapshot, supply_from_panel=a.supply_from_panel, wait_sec=0 if a.no_wait else 360)
 
 
 if __name__ == "__main__":

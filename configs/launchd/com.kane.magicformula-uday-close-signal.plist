@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 	  유데이 UD4 신호 (케인 2026-12-21) — v3(BG1MDpc 99)를 15:3x 정규장 재료로 계산.
-	  재료: LLV 15:33 애프터 스냅샷 reg(가격 J · 거래량 UN) + LLV 15:35 close-materials(당일 수급 · KOSPI200 오늘 행 · 브레드스 잠정).
-	  LLV 수급 파일을 최대 5분 기다린다 (없으면 수급 없는 신호를 내지 않고 exit 1).
+	  재료: LLV 15:33 애프터 스냅샷 reg(가격 J · 거래량 UN) + LLV 15:37 close-materials(당일 수급 · KOSPI200 오늘 행 · 브레드스 잠정).
+	  LLV 수급 파일을 최대 6분 기다린다 (LLV 재시도가 ~15:42 까지) (없으면 수급 없는 신호를 내지 않고 exit 1).
 	  → mop_model/output/signals_v3_close/signal_YYYY-MM-DD.json. SP 유데이 그림자 UD4 가 읽는다
 	    (시간외 종가 = 정규장 종가 매수 → 다음 날 시가 매도, 게이트 없음). 운영 build/·signals_v3 는 건드리지 않는다.
 	  휴장일은 스크립트가 바로 끝낸다. 인터프리터 = mop-gauge 와 같은 MOp venv.
@@ -33,7 +33,7 @@
 		<key>Hour</key>
 		<integer>15</integer>
 		<key>Minute</key>
-		<integer>38</integer>
+		<integer>39</integer>
 	</dict>
 	<key>WorkingDirectory</key>
 	<string>/Users/kaneyoun/DriveForALL/StoLab/MagicFormula/mop_model/src</string>
