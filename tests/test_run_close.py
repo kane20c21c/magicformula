@@ -1,0 +1,51 @@
+"""유데이 UD4 신호(run_close) — 오늘 행 재료: 스냅샷 reg(가격 J·거래량 UN) + 15:35 수급, 수급 부족이면 중단."""
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+SRC = Path(__file__).resolve().parents[1] / "mop_model" / "src"
+sys.path.insert(0, str(SRC))
+import run_close as RC  # noqa: E402
+
+D = pd.Timestamp("2026-12-21")
+
+
+def _hist():
+    return pd.DataFrame([{"Date": pd.Timestamp("2026-12-18"), "Ticker": t, "Name": n} for t, n in [("000001", "가"), ("000002", "나")]])
+
+
+def _snap(tmp_path):
+    rows = []
+    for t, px in [("000001", 100.0), ("000002", 50.0)]:
+        for mk, p, v in [("J", px, 70), ("UN", px + 1, 90)]:
+            rows.append({"Date": "2026-12-21", "Ticker": t, "Phase": "reg", "Market": mk, "Price": p,
+                         "Open": px - 1, "High": px + 2, "Low": px - 3, "Volume": v, "Amount": v * px})
+    p = tmp_path / "snap.parquet"; pd.DataFrame(rows).to_parquet(p); return str(p)
+
+
+def _sup(tickers):
+    return pd.DataFrame([{"Date": D, "Ticker": t, "Inst_Net": 1e8, "Foreign_Net": -2e8, "Retail_Net": 1e8} for t in tickers])
+
+
+def test_today_rows_price_J_volume_UN_supply(tmp_path, monkeypatch):
+    monkeypatch.setattr(RC, "get_close_supply", lambda d: _sup(["000001", "000002"]))
+    rows, meta = RC.today_rows(_hist(), D, snapshot=_snap(tmp_path), wait_sec=0)
+    r = rows.set_index("Ticker")
+    assert r.loc["000001", "Close"] == 100.0 and r.loc["000001", "Volume"] == 90 and r.loc["000001", "Name"] == "가"
+    assert r.loc["000002", "Foreign_Net"] == -2e8 and np.isnan(r.loc["000001", "MarketCap"])
+    assert meta["supply_cover"] == 1.0 and list(rows.columns) == RC.PX_BASE
+
+
+def test_today_rows_stops_without_supply(tmp_path, monkeypatch):
+    monkeypatch.setattr(RC, "get_close_supply", lambda d: _sup(["000001"]))      # 50% < 80%
+    with pytest.raises(SystemExit):
+        RC.today_rows(_hist(), D, snapshot=_snap(tmp_path), wait_sec=0)
+
+
+def test_today_rows_stops_without_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setattr(RC, "get_close_supply", lambda d: _sup(["000001", "000002"]))
+    with pytest.raises(SystemExit):
+        RC.today_rows(_hist(), pd.Timestamp("2026-12-22"), snapshot=_snap(tmp_path), wait_sec=0)
