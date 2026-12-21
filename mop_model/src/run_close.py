@@ -49,6 +49,15 @@ PX_BASE = ["Date", "Ticker", "Name", "Open", "High", "Low", "Close", "Volume", "
 SUPPLY = ["Inst_Net", "Foreign_Net", "Retail_Net"]
 MIN_BAR_COVER = 0.8
 MIN_SUPPLY_COVER = 0.8
+NAN_ALERT_GAP = 0.20        # 오늘 빈 비율이 학습 기간보다 이만큼(20%p) 이상 높은 피처만 경고 — 구조적으로 비는 피처(sdrv_speed ~54%)는 걸리지 않게
+
+
+def nan_alerts(train: pd.DataFrame, today: pd.DataFrame, cols, gap: float = NAN_ALERT_GAP) -> dict:
+    """{피처: {"today": 오늘 빈 비율, "train": 학습 기간 빈 비율}} — 오늘이 학습 기간보다 gap 이상 더 빈 피처만.
+    UD4 는 오늘 행을 15:3x 재료로 따로 만들기 때문에 재료가 빠지는 사고(예: 수급 통째 누락)를 여기서 잡는다. SP /uday 표에 ⚠ 로 보인다."""
+    tr = train[cols].isna().mean(); td = today[cols].isna().mean()
+    return {c: {"today": round(float(td[c]), 3), "train": round(float(tr[c]), 3)}
+            for c in cols if td[c] - tr[c] >= gap}
 
 
 def _wait_supply(today, wait_sec):
@@ -142,7 +151,7 @@ def close_signal(today=None, use_ensemble=True, save=True, signal_dir=None, snap
     score = score.sort_values("p", ascending=False).reset_index(drop=True)
     score["rank"] = np.arange(1, len(score) + 1)
     meta["elapsed_sec"] = round(time.time() - t0, 1)
-    nan_today = {c: round(float(score[c].isna().mean()), 3) for c in cols if score[c].isna().mean() > 0.5}
+    alerts = nan_alerts(train, score, cols)
 
     doc = {
         "schema_version": cfg.SCHEMA_VERSION,
@@ -155,7 +164,7 @@ def close_signal(today=None, use_ensemble=True, save=True, signal_dir=None, snap
         "port_version": cfg.DAY_PORT_VERSION,
         "universe_rule": DU.RULE_ID if str(today.date()) >= DU.ACTIVE_FROM else "LLV 멤버 전체 (규칙 적용 전)",
         "inputs": {**rmeta, "price": "15:33 reg/J (정규장 종가)", "volume": "15:33 reg/UN",
-                   "features_mostly_nan_today": nan_today},
+                   "feature_nan_alerts": alerts, "nan_alert_gap": NAN_ALERT_GAP},
         "train_meta": meta,
         "ranking": [{"rank": int(r["rank"]), "ticker": str(r["Ticker"]), "name": r["Name"], "sector_top": r["sector_top"],
                      "close": _num(r["Close"]), "p": round(float(r["p"]), 6), "is_halt": bool(r["is_halt"])}
@@ -172,8 +181,9 @@ def close_signal(today=None, use_ensemble=True, save=True, signal_dir=None, snap
     print(f"\n=== {today.date()} UD4 신호 (v3 · 15:3x 정규장 재료) ===")
     for r in doc["ranking"][:10]:
         print(f"{r['rank']:>3} {str(r['name'])[:14]:<14} {str(r['sector_top'])[:10]:<10} {r['close'] or 0:>10,.0f} {r['p']:>7.3f}")
-    if nan_today:
-        print(f"⚠ 오늘 절반 넘게 빈 피처: {nan_today}")
+    if alerts:
+        print(f"⚠ 학습 기간보다 {NAN_ALERT_GAP*100:.0f}%p 이상 더 빈 피처 (오늘 / 학습): "
+              + ", ".join(f"{c} {v['today']*100:.0f}% / {v['train']*100:.0f}%" for c, v in alerts.items()))
     print(f"소요 {meta['elapsed_sec']}초 / 학습 {meta.get('train_rows'):,}행")
     return doc
 
