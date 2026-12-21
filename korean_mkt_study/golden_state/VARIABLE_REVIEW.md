@@ -2,9 +2,9 @@
 created: 2026-12-20
 project: MagicFormula
 type: analysis
-tags: [황금률, 이론변수, 검증, golden_state]
-source: MagicFormula/korean_mkt_study/golden_state/s7_ridge.py ~ s32_v3_rule.py
-updated: 2026-12-20 최종판 (s23~s25 변수 · s26 드라이브 · s27~s31 압축 모델·게이트·포트 대조 · s32 황금률 v3 PIT 재검증)
+tags: [황금률, 이론변수, 검증, golden_state, 매수보류]
+source: MagicFormula/korean_mkt_study/golden_state/s7_ridge.py ~ s34_ops_parity.py
+updated: 2026-12-21 (s33 5일 급등 절대 임계 · 황금률 퇴역 · 신규 매수 보류 표식 buy_hold v1.0)
 ---
 
 # 황금률 이론 변수 23개 — 통상 해석 vs 우리 유니버스 (2026-12-18~20, 최종판)
