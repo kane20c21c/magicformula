@@ -116,6 +116,19 @@ def _k200_now(today):
     return pd.DataFrame({"Date": [today], "Open": [o], "Close": [c]})
 
 
+def _market_label(attrs: dict, k200_now: float) -> str:
+    """시장 10 의 실제 재료 출처 문구 — market_frame 이 남긴 attrs 로 만든다 (고정 문구 금지: 16:35 처럼
+    LLV 에 그날 코스피200·잠정 브레드스가 이미 있는 시각엔 15:10 과 출처가 다르다)."""
+    src = attrs.get("inputs_source") or {}
+    k = src.get("k200", "")
+    parts = [f"KIS 코스피200 {k200_now:,.2f} 잠정" if "잠정" in k else "코스피200 LLV 그날 행"]
+    carried = attrs.get("breadth_carried_from")
+    parts.append(f"m_breadth 전날({carried}) 값 · 브레드스 상태 전날 유지" if carried
+                 else f"브레드스 {src.get('breadth', '—')}")
+    parts.append(f"중형TMI {src.get('tmi', '—')}")
+    return " · ".join(parts)
+
+
 def _market_today(F3, today, trow, k200=None):
     """(시장 10 프레임, 출처 문구). 코스피200 잠정 행으로 오늘 판정 — 실패하면 전날 값을 오늘에 그대로."""
     k200 = k200 if k200 is not None else _k200_now(today)
@@ -124,8 +137,7 @@ def _market_today(F3, today, trow, k200=None):
             pxx = trow[["Date", "Ticker", "Name", "Open", "Close"]].assign(Date=today)
             mk = F3.market_frame(today, k200_extra=k200, px_extra=pxx, breadth_carry=True)
             if today in mk.index:
-                return mk, (f"KIS 코스피200 {k200.Close.iloc[0]:,.2f} 잠정 · "
-                            "브레드스·중형TMI 상태 전날 유지 · m_breadth 전날 값")
+                return mk, _market_label(mk.attrs, float(k200.Close.iloc[0]))
         except Exception as e:
             print(f"[gauge] ⚠ 오늘 시장 판정 실패 — 전날 값 사용: {type(e).__name__}: {e}")
     from stolab_data.trading_calendar import get_recent_trading_days

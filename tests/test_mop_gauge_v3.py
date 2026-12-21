@@ -125,3 +125,17 @@ def test_gauge_email_has_model_and_track():
                                   "max_wp_diff_pp": 0.3, "mean_abs_wp_diff_pp": 0.1}}
     _, html = build_gauge_email(doc)
     assert "모델 v3" in html and "m_breadth 대체 추적" in html and "반도체" in html and "16:20" not in html
+
+
+def test_market_label_reflects_actual_source():
+    """2026-12-21 미니 스모크(16:35) — LLV 에 그날 코스피200·잠정 브레드스가 이미 있는데 '전날 값' 으로 찍힌 버그."""
+    import run_gauge as RG
+    at_1510 = {"inputs_source": {"k200": "LLV KOSPI200 + 잠정 2026-12-22", "tmi": "그날 없음 — 200일선 상태 전날 유지(잠정)",
+                                 "breadth": "와이드버스 그날 없음 — 브레드스 상태 전날 유지(잠정)"},
+               "breadth_carried_from": "2026-12-21"}
+    lab = RG._market_label(at_1510, 813.95)
+    assert "KIS 코스피200 813.95 잠정" in lab and "m_breadth 전날(2026-12-21) 값" in lab
+    at_1635 = {"inputs_source": {"k200": "LLV KOSPI200", "tmi": "그날 없음 — 200일선 상태 전날 유지(잠정)",
+                                 "breadth": "와이드버스 잠정 (15:33 정규장 종가)"}, "breadth_carried_from": None}
+    lab = RG._market_label(at_1635, 813.95)
+    assert "LLV 그날 행" in lab and "와이드버스 잠정" in lab and "전날(" not in lab and "KIS" not in lab
