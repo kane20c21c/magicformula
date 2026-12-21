@@ -227,6 +227,24 @@ _TD = 'style="padding:6px 10px;border-bottom:1px solid #eee;text-align:right"'
 _TD_L = _TD.replace("right", "left")
 
 
+def _track_line(t) -> str:
+    """전날 m_breadth 대체 영향 (gauge_breadth_track 요약) — 없으면 빈 문자열."""
+    if not t:
+        return ""
+    flip = []
+    if t.get("p7_flip"):
+        flip.append("⑦ 뒤집힘")
+    if t.get("p5_flip"):
+        flip.append("⑤ 뒤집힘")
+    d = float(t.get("max_wp_diff_pp") or 0.0)
+    col = RED if d > 0 else (BLUE if d < 0 else "#666")
+    return (f"<p style='font-size:12px;color:#555;margin-top:14px'>📏 <b>m_breadth 대체 추적</b> "
+            f"({t.get('date')}): 전날 값 {t.get('bv_used', 0):+.4f} → 실제 {t.get('bv_actual', 0):+.4f} "
+            f"({t.get('bv_diff', 0):+.4f}){' · ' + ' · '.join(flip) if flip else ''} · "
+            f"세트 가중확률 차 평균 {t.get('mean_abs_wp_diff_pp', 0):.2f}%p, 최대 {t.get('max_set')} "
+            f"<span style='color:{col}'>{d:+.2f}%p</span> · 상위 10 겹침 {t.get('top10_same')}/10</p>")
+
+
 def build_gauge_email(doc: dict) -> tuple[str, str]:
     d = doc.get("as_of", "")
     ptime = doc.get("price_time", "")
@@ -247,7 +265,7 @@ def build_gauge_email(doc: dict) -> tuple[str, str]:
             f"<b>상대 상승확률</b>의 세트 내 지정 가중평균입니다.<br>"
             f"<span style='font-size:12px;color:#777'>확률은 MOp 유니버스 "
             f"{doc.get('universe_count', '—')}종목 내 상대 백분위 — 50% = 시장 중앙. "
-            f"동시호가(15:20~15:30) 미반영 잠정치이며 확정 신호는 16:20 정본.</span></p>"
+            f"동시호가(15:20~15:30) 미반영 잠정치이며 정본 신호는 19:10 유데이(v3).</span></p>"
             f"<table {_TABLE}><tr><th {_TH_L}>세트</th><th {_TH}>가중확률</th>"
             f"<th {_TH}>단순평균</th><th {_TH}>종목</th><th {_TH_L}>세트 내 1위</th></tr>"
             f"{rows}</table>")
@@ -270,11 +288,15 @@ def build_gauge_email(doc: dict) -> tuple[str, str]:
             body += (f"<p style='font-size:11px;color:#b45309'>⚠ 점수 없음(제외): "
                      f"{names}</p>")
 
+    body += _track_line(doc.get("breadth_track_prev"))
+    mt = doc.get("market_today") or {}
+    model = doc.get("variant", "v1")
     html = f"""<html><body style="font-family:-apple-system,'Noto Sans KR',sans-serif;color:#222">
 <h2 style="font-size:16px">🤖 데이 포트 — 섹터 오버나이트 게이지 (잠정)</h2>
 {body}
 <p style="color:#999;font-size:11px;margin-top:18px">
-mop_ml gauge · 15:10 잠정 종가 → 15:15 보고 · 정본 신호는 16:20 run_daily</p>
+mop_ml gauge · 모델 {model} ({doc.get("features", "")}) · 시장 피처: {mt.get("source", "—")}<br>
+15:10 잠정 종가 → 15:15 보고 · 정본 신호는 19:10 run_daily --variant v3</p>
 </body></html>"""
     return subject, html
 

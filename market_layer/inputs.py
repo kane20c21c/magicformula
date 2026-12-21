@@ -58,17 +58,29 @@ def _index(root: Path, name: str) -> pd.DataFrame:
     return d.drop_duplicates("Date", keep="last").set_index("Date").sort_index()
 
 
-def load_inputs(as_of=None, root: Optional[Path] = None, breadth_path: Optional[Path] = None) -> Inputs:
-    """as_of(기본 = 코스피 200 마지막 날)까지의 재료를 읽는다. 판정일 값의 출처는 Inputs.source 에 남긴다."""
+def load_inputs(as_of=None, root: Optional[Path] = None, breadth_path: Optional[Path] = None,
+                k200_extra: Optional[pd.DataFrame] = None) -> Inputs:
+    """as_of(기본 = 코스피 200 마지막 날)까지의 재료를 읽는다. 판정일 값의 출처는 Inputs.source 에 남긴다.
+
+    k200_extra: [Date, Open, Close] 잠정 행 — LLV 에 아직 없는 날(예: 15:10 섹터 게이지의 오늘)을 메모리에서만 얹는다.
+      같은 날짜가 LLV 에 있으면 LLV 값을 쓴다. 기본 None = 종전 동작 (2026-12-21 케인 — 게이지 v3).
+    """
     root = _llv(root)
     from stolab_data import market_breadth as mb
 
     K, T = _index(root, "KOSPI200"), _index(root, "KRX_TMI_MID")
+    src: dict = {"k200": "LLV KOSPI200"}
+    if k200_extra is not None and len(k200_extra):
+        x = k200_extra.copy(); x["Date"] = pd.to_datetime(x["Date"])
+        x = x.drop_duplicates("Date", keep="last").set_index("Date").sort_index()
+        x = x.loc[~x.index.isin(K.index), ["Open", "Close"]]
+        if len(x):
+            K = pd.concat([K, x]).sort_index()
+            src["k200"] = "LLV KOSPI200 + 잠정 " + ",".join(f"{d:%Y-%m-%d}" for d in x.index)
     day = pd.Timestamp(as_of) if as_of is not None else K.index.max()
     if day not in K.index:
         raise InputGapError(f"코스피 200 {day:%Y-%m-%d} 행 없음 — kis_update(19:00) 전이거나 휴장일")
     K, T = K.loc[:day], T.loc[:day]
-    src: dict = {"k200": "LLV KOSPI200"}
 
     # 판정일이 아닌 날의 결측 검사 (200일선이 얼어붙는 사고 방지)
     past = K.index[K.index < day][-GAP_LOOKBACK:]
