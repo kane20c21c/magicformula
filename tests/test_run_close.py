@@ -49,3 +49,11 @@ def test_today_rows_stops_without_snapshot(tmp_path, monkeypatch):
     monkeypatch.setattr(RC, "get_close_supply", lambda d: _sup(["000001", "000002"]))
     with pytest.raises(SystemExit):
         RC.today_rows(_hist(), pd.Timestamp("2026-12-22"), snapshot=_snap(tmp_path), wait_sec=0)
+
+
+def test_nan_alerts_only_above_training_gap():
+    tr = pd.DataFrame({"a": [1, np.nan, 1, np.nan], "b": [1, 1, 1, 1], "c": [1, 1, 1, 1]})      # a 학습 50% 빔 (구조적)
+    td = pd.DataFrame({"a": [np.nan, 1], "b": [np.nan, np.nan], "c": [1, np.nan]})              # a 50% · b 100% · c 50%
+    al = RC.nan_alerts(tr, td, ["a", "b", "c"])
+    assert set(al) == {"b", "c"} and al["b"] == {"today": 1.0, "train": 0.0}                   # a 는 평소만큼 비어 경고 없음
+    assert RC.nan_alerts(tr, td, ["a"], gap=0.0) == {"a": {"today": 0.5, "train": 0.5}}

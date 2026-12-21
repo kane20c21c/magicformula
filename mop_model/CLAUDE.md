@@ -175,6 +175,8 @@ NXT 진입가 기준 재측정에는 분봉 수집이 필요하다
   v3 의 시장·YZ 피처는 `features_v3._llv_px` 로 LLV 를 직접 읽으므로, 실행 중에만 그 함수에 오늘 행을 얹는다 (19:10 에는 LLV 에 오늘 행이 이미 있다).
 - 당일 수급이 80% 미만이면 **신호를 내지 않는다** (exit 1) — 수급 없는 v3 는 선정이 절반 바뀌고 성과가 크게 나빴다 (SP reports/uday_tune Q4, 63일 누적 ▼1.8% → ▼14.3%).
 - 출력 `output/signals_v3_close/signal_YYYY-MM-DD.json` (run_daily 와 같은 스키마 + `inputs` 메타). 소비자 = SP 유데이 그림자 UD4.
+- 재료 경고 `inputs.feature_nan_alerts` = 오늘 빈 비율이 **학습 기간보다 20%p 이상** 높은 피처만 (`nan_alerts`). 구조적으로 비는 피처
+  (`sdrv_speed` — 드라이브 2일 이상에서만 정의, 학습 기간 날짜별 평균 53.8%)는 걸리지 않는다. 케인에게는 SP `/uday` 'UD4 vs UD1' 표의 'UD4 재료' 칸(⚠)으로 보인다 — 메일·푸시 없음.
 - 과거 날짜 재현: `python3 run_close.py --date D --snapshot <스냅샷 사본> --supply-from-panel --no-wait --signal-dir /tmp/x`.
   12-18 재현 = SP 분석의 종가 판(C)과 상위 10 중 8개 겹침 · 순위 상관 0.965 (차이 = 오늘 행 지표를 15:33 거래량으로 다시 계산한 몫).
 
