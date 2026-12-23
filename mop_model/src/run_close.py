@@ -52,12 +52,39 @@ MIN_SUPPLY_COVER = 0.8
 NAN_ALERT_GAP = 0.20        # 오늘 빈 비율이 학습 기간보다 이만큼(20%p) 이상 높은 피처만 경고 — 구조적으로 비는 피처(sdrv_speed ~54%)는 걸리지 않게
 
 
+def _market_nan_expected(today: pd.DataFrame, c: str) -> bool:
+    """시장 드라이브 피처가 정의상 비는 날인가 (features_v3.drive_cols — 코스피200 한 줄 값).
+    m_drv_speed = 드라이브 2일째부터만 값 (|m_drv_len| < 2 = 방향이 바뀐 첫날 · 보합) ·
+    m_drv_gap = 보합(len 0)이거나 누적 로그수익 |log(1+size)| ≤ 1e-4 이면 빈다. 그 밖의 시장 피처는 늘 값이 있어야 한다."""
+    if c not in ("m_drv_speed", "m_drv_gap") or "m_drv_len" not in today.columns:
+        return False
+    ln = pd.to_numeric(today["m_drv_len"], errors="coerce")
+    if ln.isna().any():                                   # 시장 행 자체가 없다 → 정의상 빈 게 아니다
+        return False
+    if c == "m_drv_speed":
+        return bool((ln.abs() < 2).all())
+    sz = pd.to_numeric(today.get("m_drv_size"), errors="coerce") if "m_drv_size" in today.columns else None
+    if (ln == 0).all():
+        return True
+    return sz is not None and sz.notna().all() and bool((np.log1p(sz).abs() <= 1e-4).all())
+
+
 def nan_alerts(train: pd.DataFrame, today: pd.DataFrame, cols, gap: float = NAN_ALERT_GAP) -> dict:
-    """{피처: {"today": 오늘 빈 비율, "train": 학습 기간 빈 비율}} — 오늘이 학습 기간보다 gap 이상 더 빈 피처만.
-    UD4 는 오늘 행을 15:3x 재료로 따로 만들기 때문에 재료가 빠지는 사고(예: 수급 통째 누락)를 여기서 잡는다. SP /uday 표에 ⚠ 로 보인다."""
-    tr = train[cols].isna().mean(); td = today[cols].isna().mean()
-    return {c: {"today": round(float(td[c]), 3), "train": round(float(tr[c]), 3)}
-            for c in cols if td[c] - tr[c] >= gap}
+    """{피처: {"today": 오늘 빈 비율, "train": 학습 기간 빈 비율}} — 재료가 빠진 것으로 보이는 피처만.
+    UD4 는 오늘 행을 15:3x 재료로 따로 만들기 때문에 재료가 빠지는 사고(예: 수급 통째 누락)를 여기서 잡는다. SP /uday 표에 ⚠ 로 보인다.
+      · 종목 피처: 오늘 빈 비율이 학습 기간보다 gap 이상 높을 때 (구조적으로 비는 sdrv_speed ~54% 는 안 걸린다)
+      · 시장 피처(features_v3.MCOL — 그날 모든 종목이 같은 값이라 하루 빈 비율이 0% 아니면 100%): 오늘 값이 비었고
+        그날 정의상 비는 날이 아닐 때 (2026-12-23 케인 — 코스피200 방향이 바뀐 첫날마다 m_drv_speed 가 100% 로 헛경고였다)."""
+    mset = set(F3.MCOL)
+    out = {}
+    for c in cols:
+        td, tr = float(today[c].isna().mean()), float(train[c].isna().mean())
+        if c in mset:
+            if td > 0 and not _market_nan_expected(today, c):
+                out[c] = {"today": round(td, 3), "train": round(tr, 3)}
+        elif td - tr >= gap:
+            out[c] = {"today": round(td, 3), "train": round(tr, 3)}
+    return out
 
 
 def _wait_supply(today, wait_sec):

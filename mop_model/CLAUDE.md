@@ -178,6 +178,10 @@ NXT 진입가 기준 재측정에는 분봉 수집이 필요하다
 - 출력 `output/signals_v3_close/signal_YYYY-MM-DD.json` (run_daily 와 같은 스키마 + `inputs` 메타). 소비자 = SP 유데이 그림자 UD4.
 - 재료 경고 `inputs.feature_nan_alerts` = 오늘 빈 비율이 **학습 기간보다 20%p 이상** 높은 피처만 (`nan_alerts`). 구조적으로 비는 피처
   (`sdrv_speed` — 드라이브 2일 이상에서만 정의, 학습 기간 날짜별 평균 53.8%)는 걸리지 않는다. 케인에게는 SP `/uday` 'UD4 vs UD1' 표의 'UD4 재료' 칸(⚠)으로 보인다 — 메일·푸시 없음.
+  **시장 피처 10개(`features_v3.MCOL`)는 따로 본다** (2026-12-23 케인): 그날 모든 종목이 같은 값이라 하루 빈 비율이 0% 아니면 100% —
+  빈 비율 규칙이면 코스피200 방향이 바뀐 첫날(2023~ 49.9%)마다 `m_drv_speed` 가 100% 로 헛경고였다(12-22·12-23). 시장 피처는 '오늘 값이 비었고
+  정의상 비는 날이 아닐 때'만 경고 — `m_drv_speed` 는 |`m_drv_len`| < 2 면 정상, `m_drv_gap` 은 보합·누적 수익 ≈ 0 이면 정상,
+  `m_drv_len` 자체가 비면(코스피200 오늘 행 누락) 드라이브 4개 모두 경고 (`_market_nan_expected`).
 - 과거 날짜 재현: `python3 run_close.py --date D --snapshot <스냅샷 사본> --supply-from-panel --no-wait --signal-dir /tmp/x`.
   12-18 재현 = SP 분석의 종가 판(C)과 상위 10 중 8개 겹침 · 순위 상관 0.965 (차이 = 오늘 행 지표를 15:33 거래량으로 다시 계산한 몫).
 
