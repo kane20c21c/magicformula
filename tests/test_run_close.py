@@ -57,3 +57,42 @@ def test_nan_alerts_only_above_training_gap():
     al = RC.nan_alerts(tr, td, ["a", "b", "c"])
     assert set(al) == {"b", "c"} and al["b"] == {"today": 1.0, "train": 0.0}                   # a 는 평소만큼 비어 경고 없음
     assert RC.nan_alerts(tr, td, ["a"], gap=0.0) == {"a": {"today": 0.5, "train": 0.5}}
+
+
+# ── 시장 피처 경고 (2026-12-23 케인 — m_drv_speed 헛경고) ────────────────────────────
+def _mk(n, **v):
+    return pd.DataFrame({k: [x] * n for k, x in v.items()})
+
+
+MK_OK = dict(m_p7=1.0, m_breadth=0.1, m_drv_len=3.0, m_drv_size=0.05, m_drv_speed=0.4, m_drv_gap=0.2)
+
+
+def test_market_drive_first_day_is_not_alert():
+    tr = pd.concat([_mk(2, **MK_OK), _mk(2, **{**MK_OK, "m_drv_len": -1.0, "m_drv_speed": np.nan})])      # 학습 50% 빔
+    td = _mk(3, **{**MK_OK, "m_drv_len": -1.0, "m_drv_size": -0.027, "m_drv_speed": np.nan})             # 12-22 반전일
+    assert RC.nan_alerts(tr, td, list(MK_OK)) == {}
+
+
+def test_market_drive_speed_missing_mid_drive_is_alert():
+    tr = _mk(4, **MK_OK)
+    td = _mk(3, **{**MK_OK, "m_drv_speed": np.nan})                                                       # 3일째인데 비었다
+    assert RC.nan_alerts(tr, td, list(MK_OK)) == {"m_drv_speed": {"today": 1.0, "train": 0.0}}
+
+
+def test_market_row_missing_alerts_all_drive_cols():
+    tr = _mk(4, **MK_OK)
+    td = _mk(3, **{**MK_OK, "m_drv_len": np.nan, "m_drv_size": np.nan, "m_drv_speed": np.nan, "m_drv_gap": np.nan})
+    assert set(RC.nan_alerts(tr, td, list(MK_OK))) == {"m_drv_len", "m_drv_size", "m_drv_speed", "m_drv_gap"}
+
+
+def test_market_flat_day_gap_is_not_alert_but_breadth_is():
+    tr = _mk(4, **MK_OK)
+    td = _mk(3, **{**MK_OK, "m_drv_len": 0.0, "m_drv_size": 0.0, "m_drv_speed": np.nan, "m_drv_gap": np.nan,
+                   "m_breadth": np.nan})
+    assert RC.nan_alerts(tr, td, list(MK_OK)) == {"m_breadth": {"today": 1.0, "train": 0.0}}
+
+
+def test_stock_feature_rule_unchanged_next_to_market():
+    tr = pd.concat([_mk(2, sdrv_speed=1.0, **MK_OK), _mk(2, sdrv_speed=np.nan, **MK_OK)])
+    td = pd.DataFrame({"sdrv_speed": [np.nan, 1.0, np.nan, 1.0], **{k: [v] * 4 for k, v in MK_OK.items()}})
+    assert RC.nan_alerts(tr, td, ["sdrv_speed"] + list(MK_OK)) == {}
