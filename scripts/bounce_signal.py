@@ -14,7 +14,7 @@
 """
 from __future__ import annotations
 import json, sys, logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 import pandas as pd
 
@@ -45,9 +45,26 @@ def fmt_pct(x: float) -> str:
     return f'<span style="color:{color}">{x*100:+.1f}%</span>'
 
 
+def view_date(basis: date) -> date:
+    """'보는 날' = 종가 기준일의 다음 거래일 (케인 2026-12-27). 달력 = LLV, 못 읽으면 주말만 거른다."""
+    try:
+        from stolab_data.trading_calendar import is_trading_day
+    except Exception as e:  # noqa: BLE001
+        log.warning("거래일 달력 확인 실패(%s) — 주말만 거름", e)
+        is_trading_day = lambda x: x.weekday() < 5  # noqa: E731
+    d = basis + timedelta(days=1)
+    while not is_trading_day(d):
+        d += timedelta(days=1)
+    return d
+
+
 def build_mail(df: pd.DataFrame, asof: str, reg: dict | None = None) -> tuple[str, str]:
     sig = df[df.signal]
-    next_note = "내일 09:00 시가 진입 후보 · 권고 보유 5거래일 · 저점(마지막 하락일 종가) 종가 이탈 시 익일 시가 정리"
+    wd = "월화수목금토일"
+    basis = date.fromisoformat(asof)
+    view = view_date(basis)
+    day = lambda x: f"{x.month}월{x.day}일({wd[x.weekday()]})"  # noqa: E731
+    next_note = "참고일 09:00 시가 진입 후보 · 권고 보유 5거래일 · 저점(마지막 하락일 종가) 종가 이탈 시 익일 시가 정리"
     rows = "".join(
         f"<tr><td>{r.ticker}</td><td>{r.name}</td><td style='text-align:right'>{r.drive_days}일</td>"
         f"<td style='text-align:right'>{fmt_pct(r.drive_drop)}</td><td style='text-align:right'>{fmt_pct(r.d1_ret)}</td>"
@@ -59,7 +76,7 @@ def build_mail(df: pd.DataFrame, asof: str, reg: dict | None = None) -> tuple[st
         f"<td style='text-align:right'>{fmt_pct(r.d1_ret)}</td><td style='text-align:right'>{r.strength:.2f}σ</td><td>{'데드캣형' if r.deadcat else ''}</td></tr>"
         for r in others.itertuples())
     html = f"""<div style="font-family:-apple-system,sans-serif;font-size:14px">
-<h3>반등 룰 신호 — {asof} 종가 기준 · {len(sig)}건</h3><p>{next_note}</p>
+<h3>반등 룰 신호 · {len(sig)}건</h3><p><b>{day(view)} 참고 · {day(basis)} 종가 기준</b></p><p>{next_note}</p>
 {regime_html(reg)}
 <table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th>종목</th><th>이름</th><th>드라이브</th><th>낙폭</th><th>D+1</th><th>강도</th><th>저점(종가)</th></tr>{rows}</table>
 <p style="margin-top:14px;color:#666">같은 날 끝난 다른 드라이브 (참고, 신호 아님)</p>
@@ -67,7 +84,7 @@ def build_mail(df: pd.DataFrame, asof: str, reg: dict | None = None) -> tuple[st
 <p style="color:#999;font-size:12px">규칙 {DEFAULT.version}: 3일↑ 연속 하락 드라이브 종료 · 낙폭 ≤ −20% · D+1 ≥ 1.65σ60. 근거 MagicFormula/bounce_rule/README.md</p></div>"""
     names = sig.name.tolist(); head = ", ".join(names[:5]) + (f" 외 {len(names)-5}" if len(names) > 5 else "")
     tag = f" · 브레드스 {reg['breadth']}" if reg and reg.get("breadth") else ""
-    return f"[R&O: 반등룰] {asof} 신호 {len(sig)}건{tag} — {head}", html
+    return f"[R&O: 반등룰] {view:%m%d}({wd[view.weekday()]}) 신호 {len(sig)}건{tag} · {head}", html
 
 
 def main(argv: list[str]) -> int:
