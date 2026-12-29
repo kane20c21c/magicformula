@@ -77,7 +77,9 @@ cd src
 python3 run_daily.py --rebuild --variant v2   # 운영 (panel→features→학습→신호) → output/signals_v2
 python3 run_daily.py                  # 직전 v1 신호만 (그림자용) → output/signals
 python3 run_daily.py --date 2026-07-24
-python3 run_daily.py --target y_intra  # 화이트 포트 신호 (2026-09-15) → output/signals_white/. 데이 포트 경로 불변
+python3 run_daily.py --target y_d20    # 화이트 포트 운영 신호 = 유화이트 UW1 (2026-12-29 케인) → output/signals_uw1/
+python3 run_daily.py --target r_p20    # 유화이트 UW2 (그림자) → output/signals_uw2/
+python3 run_daily.py --target y_intra  # 화이트 직전 모델 (2026-09-15 · 12-29 부터 그림자용) → output/signals_white/. 데이 포트 경로 불변
 python3 walkforward.py --start 2026-07-01 --end 2026-07-24   # 검증용 백테스트
 ```
 
@@ -89,6 +91,27 @@ python3 walkforward.py --start 2026-07-01 --end 2026-07-24   # 검증용 백테�
 — 화이트 포트(`--target y_intra`)는 `output/signals_white/` 에 같은 스키마로 (`strategy_id` white_ml_top10,
 `model_version` intra_plus-v1, `target` 필드 추가, top_k 10, 153피처). 타깃·5피처 정의 = `src/intra.py`
 (사전 등록 실험 `experiments/intraday_eval.py` 와 동일 — `tests/test_intra_signal.py` 가 보증).
+**2026-12-29 (케인) 부터 이 신호는 그림자용**이고 화이트 포트 운영 신호는 아래 유화이트 UW1 이다.
+
+### 유화이트 (U White) — `src/uwhite.py` (2026-12-29 케인, 화이트 포트 운영 모델 교체)
+
+| | 목표 `--target` | 무엇을 배우나 | 후보군 | 산출 | 쓰는 곳 |
+|---|---|---|---|---|---|
+| **UW1** (운영) | `y_d20` | 다음 날 장중 수익(시가→종가)이 그날 유니버스 **상위 20%** 인가 (분류) | 유니버스 전체 | `output/signals_uw1` · `uw1_d20_top10` · `uw1-d20-f0` | SP 화이트포트 · 쪼인트 낮 다리 · 다각도 분석 |
+| **UW2** (그림자) | `r_p20` | 다음 날 장중 수익률(±10% 자름) — Huber(δ=5) 회귀 | 신호일 **장중 변동 상위 20%** 안에서 학습·선택 | `output/signals_uw2` · `uw2_p20_top10` · `uw2-p20reg-f0` | SP 화이트 그림자 |
+
+- 피처 = **F0 148** = CHAMPION_V2(146) − `close_idx` 3종 + 장중 5개 (`uwhite.f0_cols` — cols.json 에 키를 두지 않고 신호 때 만든다).
+  사후 피처(`wy_*`·`vol_idx`·`close_idx`)가 들어오면 멈춘다.
+- 라벨 I = 다음 거래일 종가÷시가 − 1 은 **유니버스 구성원을 거르기 전** 원자료(LLV core+extend)에서 만든다 (`uwhite.raw_labels`).
+  features.parquet 의 `Gap_T1`·`C2C_T1` 로 만들면 편출 종목의 라벨이 재편입일 수익이 된다 (white2 2단계 사실 조사).
+- 장중 변동 `s_in` = YZ(20일) 의 장중 몫 √(k·Var(ln C/O) + (1−k)·평균 RS) · 20일 꽉 찬 창.
+- 통일장 ⑦ 게이트·쇼크일 중단·체결·손절(없음)은 **SP 가 한다** — 여기는 순위만 낸다.
+- 연구 = `experiments/white2_*` (사전 등록 v1·v2·v3, s2~s14). ⚠ **UW1·UW2 둘 다 사전 등록 판정은 불통과**였다 —
+  케인 결정으로 운영 전환, 판정은 SP 그림자 추적(`scripts/white_shadow_track.py`) 60거래일.
+- 재현 확인 `experiments/white2_repro_check.py` (2026-12-29 에어, pandas 2.3.3·3.0.5 같은 값): 연구가 재학습한 날 순위 상관 1.0000 ·
+  상위 10 일치 10/10 (두 목표). 연구는 5일마다, 운영은 날마다 재학습 → 묶음 가운데 날 **UW1 0.984~0.992 (기준 0.95 통과)** ·
+  **UW2 0.883~0.949 (기준 미달 — 표본 5만 행 회귀라 학습일 이틀 차이에 순위가 흔들린다. 그림자 전용)**.
+- 회귀 테스트 `tests/test_uwhite_signal.py` (운영 uwhite == 연구 정의 · F0 148 · 폴더 분리 · 직전 모델·데이포트 프로필 불변).
 
 ```json
 {"schema_version":"1.0","strategy_id":"mop_ml_top5","as_of":"2026-07-24",
@@ -257,7 +280,8 @@ Kane 지정 섹터 세트별 갭1 상대 상승확률의 **지정 가중평균**
 | Label | 시각 | 호출 |
 |---|---|---|
 | `com.kane.magicformula-mop-signal` | 매일 16:20 | `src/run_daily.py --rebuild` |
-| (체인 9단계 `magicformula-white-signal`) | 평일 19:00 체인, 2단계 직후 | `src/run_daily.py --target y_intra` (features 재사용) |
+| (체인 9단계 `magicformula-white-signal`) | 평일 19:00 체인, 2단계 직후 | `src/run_daily.py --target y_d20` — 유화이트 UW1 (features 재사용, 2026-12-29 ← y_intra) |
+| (체인 20·21단계 `magicformula-white-signal-legacy`·`magicformula-uw2-signal`) | 저녁 체인 맨 끝 (WARN) | `--target y_intra` (직전 모델) · `--target r_p20` (UW2) — 화이트 그림자용 (2026-12-29) |
 | `com.kane.magicformula-mop-gauge` | 매일 15:10 | `src/run_gauge.py` (휴장일 자체 판정 종료) |
 | `com.kane.magicformula-uday-close-signal` | 매일 15:39 | `src/run_close.py` — 유데이 UD4 신호 (v3 · 15:3x 정규장 재료 → `output/signals_v3_close`, 2026-12-21) |
 
