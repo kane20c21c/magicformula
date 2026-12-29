@@ -44,7 +44,12 @@ run_daily.py — 운영: 오늘의 매수 신호 생성 → 신호 JSON 산출
   output/signals_v4 에만 쓴다. 데이 그림자 R12(19:10 게이트 — 종가 이후 +0.3% 넘게 오르면 매수 포기)가 읽는다.
   python3 run_daily.py --variant v4
 
-★ 화이트포트(--target y_intra): 같은 features.parquet 에 intra.py 의 타깃·5피처를 얹어
+★ 유화이트(2026-12-29 케인 — 화이트포트 운영 모델 교체): 피처 F0 148(CHAMPION_V2 − close_idx 3 + 장중 5) · 라벨은 원자료에서 (uwhite.py).
+  python3 run_daily.py --target y_d20     # UW1 = 그날 장중 수익 상위 20% 분류 → output/signals_uw1 (화이트포트·쪼인트 낮 다리가 읽는다)
+  python3 run_daily.py --target r_p20     # UW2 = 장중 변동 상위 20% 안 수익률 회귀 → output/signals_uw2 (그림자)
+  통일장 ⑦ 게이트·쇼크일 중단은 StockPortfolio 가 건다. 아래 y_intra 는 직전 모델 — 그림자 비교용으로 계속 만든다.
+
+★ 화이트 직전 모델(--target y_intra): 같은 features.parquet 에 intra.py 의 타깃·5피처를 얹어
   "익일 시가→종가가 그날 중앙값보다 큰가" 를 학습한다. 신호는 별도 디렉터리에만 쓴다 —
   데이포트 경로(output/signals_v2 · 직전 v1 output/signals)는 건드리지 않는다.
 """
@@ -55,6 +60,7 @@ import numpy as np, pandas as pd
 import config as cfg
 from model import fit_predict
 import intra
+import uwhite as UW          # 유화이트 UW1·UW2 (2026-12-29 케인 — 화이트포트 운영 모델 교체)
 import day_universe as DU          # 데이 유니버스 규칙 표기 (v1.2.2.5, U7)
 
 KST = timezone(timedelta(hours=9))
@@ -75,8 +81,13 @@ def _num(x):
 PROFILES = {
     cfg.TARGET: dict(name="데이 포트", top_k=cfg.TOP_K, strategy_id=cfg.STRATEGY_ID,
                      model_version=cfg.MODEL_VERSION, signal_dir=cfg.SIGNAL_DIR),
-    intra.TARGET_INTRA: dict(name="화이트 포트", top_k=10, strategy_id="white_ml_top10",
+    intra.TARGET_INTRA: dict(name="화이트 포트 (직전 모델 — 그림자용)", top_k=10, strategy_id="white_ml_top10",
                              model_version="intra_plus-v1", signal_dir=cfg.SIGNAL_DIR + "_white"),
+    # 유화이트 (2026-12-29 케인): UW1 = 화이트포트 운영 모델 · UW2 = 그림자. 피처는 uwhite.f0_cols (variant 와 무관).
+    UW.UW1: dict(name="유화이트 UW1 (화이트 포트 운영)", top_k=10, strategy_id="uw1_d20_top10",
+                 model_version="uw1-d20-f0", signal_dir=cfg.SIGNAL_DIR + "_uw1"),
+    UW.UW2: dict(name="유화이트 UW2 (그림자)", top_k=10, strategy_id="uw2_p20_top10",
+                 model_version="uw2-p20reg-f0", signal_dir=cfg.SIGNAL_DIR + "_uw2"),
 }
 
 
@@ -107,11 +118,15 @@ def resolve_profile(target=None, variant="v1"):
                     signal_dir=prof["signal_dir"] + f"_{variant}")
     elif target == cfg.TARGET:
         prof["name"] += " (직전 v1 — 그림자용)"
+    if target in UW.TARGETS:
+        prof["cols_key"] = UW.COLS_KEY               # CHAMPION_V2 − close_idx 3 + 장중 5 = 148 (uwhite.f0_cols)
     return prof
 
 
 def port_version(target, variant):
     """신호 JSON 의 port_version — 직전 모델 v1 데이 신호만 옛 버전, 나머지는 운영 데이포트 버전."""
+    if target in UW.TARGETS:
+        return UW.PORT_VERSION[target]
     return cfg.DAY_PORT_VERSION_V1 if (target == cfg.TARGET and variant == "v1") else cfg.DAY_PORT_VERSION
 
 
@@ -133,7 +148,9 @@ def signal(today=None, use_ensemble=True, target=None, top_k=None,
 
     d = pd.read_parquet(cfg.FEATURES).sort_values(["Date", "Ticker"]).reset_index(drop=True)
     cols_all = json.load(open(cfg.COLS_JSON))
-    if prof["cols_key"] == V3_KEY:
+    if target in UW.TARGETS:
+        d, cols = UW.prepare(d, cols_all)                # 장중 피처 · 원자료 라벨 · 목표 · F0 148
+    elif prof["cols_key"] == V3_KEY:
         import features_v3 as F3
         d = F3.add_v3(d, as_of=today or d.Date.max())
         cols = F3.v3_cols(cols_all)
@@ -148,6 +165,8 @@ def signal(today=None, use_ensemble=True, target=None, top_k=None,
         raise SystemExit(f"features.parquet 에 피처 누락 {lack[:5]} — build_features 재실행 필요 (--rebuild)")
     if target == intra.TARGET_INTRA:
         d, cols = intra.prepare_intra(d, cols)
+    if target == UW.UW2:
+        d = UW.pool(d)                                   # 장중 변동 상위 20% 안에서만 배우고 고른다
     days = np.sort(d.Date.unique())
     today = pd.Timestamp(today) if today else pd.Timestamp(days[-1])
     prior = days[days < np.datetime64(today)]
@@ -161,7 +180,10 @@ def signal(today=None, use_ensemble=True, target=None, top_k=None,
         raise SystemExit(f"{today.date()} 데이터 없음 — LLV 종가 배치 완료 여부 확인")
 
     train_target = TRAIN_TARGET_OF.get(prof["variant"], target)   # v4 만 y_top10 — 나머지는 프로필 타깃 그대로
-    scores, meta = fit_predict(train, score_df, cols, train_target, use_ensemble, return_meta=True)
+    if target == UW.UW2:
+        scores, meta = UW.fit_predict_reg(train, score_df, cols, use_ensemble, return_meta=True)
+    else:
+        scores, meta = fit_predict(train, score_df, cols, train_target, use_ensemble, return_meta=True)
     score_df["p"] = scores.values
     score_df = score_df.sort_values("p", ascending=False).reset_index(drop=True)
     score_df["rank"] = np.arange(1, len(score_df) + 1)
@@ -192,6 +214,8 @@ def signal(today=None, use_ensemble=True, target=None, top_k=None,
         "train_meta": meta,
         "ranking": ranking,
     }
+    if target == UW.UW2:
+        doc["pool"] = {"rule": f"신호일 장중 변동(YZ {UW.NV}일의 장중 몫) 백분위 > {UW.POOL_PCT}", "count": int(len(ranking))}
 
     if save:
         os.makedirs(signal_dir, exist_ok=True)
@@ -220,7 +244,8 @@ if __name__ == "__main__":
     ap.add_argument("--lgbm-only", action="store_true")
     ap.add_argument("--rebuild", action="store_true", help="panel/features 재생성 후 신호")
     ap.add_argument("--no-save", action="store_true")
-    ap.add_argument("--target", default=None, help="y_rel(기본, 데이포트) | y_intra(화이트포트)")
+    ap.add_argument("--target", default=None,
+                    help="y_rel(기본, 데이포트) | y_d20(유화이트 UW1 = 화이트포트 운영) | r_p20(UW2 그림자) | y_intra(화이트 직전 모델 — 그림자)")
     ap.add_argument("--signal-dir", default=None, help="신호 JSON 디렉터리 (기본: 타깃별 프로필)")
     ap.add_argument("--variant", default="v1", choices=sorted(VARIANTS),
                     help="v1 = 직전 CHAMPION(기본값, 그림자용) | v2 = 운영 CHAMPION_V2 → output/signals_v2 | v3 = 2.0 후보 BG1MDpc(99) → output/signals_v3 | v4 = v3 피처 + 목표 상위 10%% (A3) → output/signals_v4")
